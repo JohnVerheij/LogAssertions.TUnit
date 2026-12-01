@@ -109,7 +109,7 @@ public static class LogFilter
     /// value logged as a property the template does not use, a scope value, or the message of an inner exception
     /// escapes it. The main use is a check that a secret is in no text of a record the search reads:
     /// <c>HasNotLogged().ContainingAnywhere(secret, StringComparison.Ordinal)</c>; the remarks list what it does not
-    /// read (the elements of a lazy query, a generator or a one-shot sequence).
+    /// read (the elements of a lazy query, a generator or a one-shot sequence that is not a scope of pairs).
     /// </summary>
     /// <param name="substring">The substring to look for. Must be non-null.</param>
     /// <param name="comparison">The string comparison.</param>

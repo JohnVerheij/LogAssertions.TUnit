@@ -392,7 +392,7 @@ await Assert.That(collector).HasLogged().AtAnyLevel(LogLevel.Warning, LogLevel.E
 | `NotContaining(string, StringComparison)` | Inverse of `Containing`: convenience over `Not(LogFilter.Containing(...))` |
 | `ContainingAnywhere(string substring, StringComparison comparison)` *(v0.18.0+)* | The substring occurs anywhere in the record: the formatted message, a structured property value, a scope (its values, items, or text), or the message of the exception or of an exception it wraps. `Containing` searches the formatted message only |
 
-`ContainingAnywhere` checks that a secret is in no text of the record the search reads (where a failure names `scope` for a hit in a scope's own text, such as the literal text of a template scope, the scope line shows the scope's pairs, not that text); what it does not read, the elements of a lazy query, a generator or a one-shot sequence, is listed below, so a pass does not cover a secret only there. A value logged as a property the template does not use, a scope value (a caller or request scope), or the message of an inner exception does not show in the formatted message, so `HasNotLogged().Containing(secret, ...)` passes while the secret is in the record:
+`ContainingAnywhere` checks that a secret is in no text of the record the search reads (where a failure names `scope` for a hit in a scope's own text, such as the literal text of a template scope, the scope line shows the scope's pairs, not that text); what it does not read, the elements of a lazy query, a generator or a one-shot sequence that is not a scope of pairs, is listed below, so a pass does not cover a secret only there. A value logged as a property the template does not use, a scope value (a caller or request scope), or the message of an inner exception does not show in the formatted message, so `HasNotLogged().Containing(secret, ...)` passes while the secret is in the record:
 
 ```csharp
 await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal);
@@ -1500,7 +1500,7 @@ await Assert.That(contract).MatchesSnapshot();
 1300 PaymentFailed Warning "Payment for order {OrderId} failed" OrderId
 ```
 
-With generated definitions, a class's `All` list *(v0.18.0+)* is the contract of the whole type, and a `[LoggerMessage]` method added later is in the baseline diff without a test change:
+With generated definitions, a class's `All` list *(v0.18.0+)* is the contract of the whole type, and a `[LoggerMessage]` method added later is in the baseline diff without a test change (a class with a method named `All` has no list, as `All` names that method's definition: info `LOGA005`):
 
 ```csharp
 using LogAssertions.Render;
