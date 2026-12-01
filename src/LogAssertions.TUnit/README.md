@@ -71,7 +71,7 @@ Filters chain with AND semantics: `AtLevel`, `AtLevelOrAbove`, `Containing`, `Co
 await Assert.That(collector).HasNotLogged().AtLevelOrAbove(LogLevel.Error);
 ```
 
-**Assert a secret was never logged (v0.18.0+):** `Containing` searches the formatted message only; `ContainingAnywhere` also searches the property values, the scopes (their values, items, or text), and the messages of the exception and of the exceptions it wraps, with invariant-culture text; only materialized collections are enumerated (a lazy query or a generator is read by its text), and a scope of `KeyValuePair<string, object?>` pairs one pair at a time up to the first hit; a scope is read when the assertion runs; a failure says, under each listed record, where it found the substring:
+**Assert a secret was never logged (v0.18.0+):** `Containing` searches the formatted message only; `ContainingAnywhere` also searches the property values, the scopes (their values, items, or text), and the messages of the exception and of the exceptions it wraps, with invariant-culture text; only materialized collections are enumerated (a lazy query or a generator is read by its text), and a scope of `KeyValuePair<string, object?>` pairs one pair at a time up to the first hit (when the substring is nowhere in the record and the scope goes on past 1,000,000 pairs, it throws instead of reading on); a scope is read when the assertion runs; a failure says, under each listed record, where it found the substring:
 
 ```csharp
 await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal);

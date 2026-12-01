@@ -36,6 +36,10 @@ internal sealed class RecordText
     /// <summary>The number of hits so far.</summary>
     private int _hits;
 
+    /// <summary>The first scope that is not materialized and did not end within <see cref="ValueShapes.LazyPairLimit"/>
+    /// pairs, or <see langword="null"/>: the rest of it is not read.</summary>
+    private object? _unended;
+
     /// <summary>Initializes one search.</summary>
     /// <param name="substring">The substring to look for.</param>
     /// <param name="comparison">The string comparison.</param>
@@ -57,17 +61,32 @@ internal sealed class RecordText
     /// <param name="substring">The substring to look for.</param>
     /// <param name="comparison">The string comparison.</param>
     /// <returns><see langword="true"/> when the substring occurs anywhere in the record.</returns>
+    /// <exception cref="InvalidOperationException">The substring was not found, and a scope that is not materialized did
+    /// not end within <see cref="ValueShapes.LazyPairLimit"/> pairs, so the rest of it could hold it.</exception>
     internal static bool Contains(FakeLogRecord record, string substring, StringComparison comparison)
-        => new RecordText(substring, comparison, locations: null).Search(record);
+    {
+        var search = new RecordText(substring, comparison, locations: null);
+        if (search.Search(record))
+            return true;
+
+        if (search._unended is { } scope)
+        {
+            var shown = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(substring));
+            throw ValueShapes.Unending("ContainingAnywhere found no \"" + shown + "\" in", scope, "it cannot tell whether the rest holds it");
+        }
+
+        return false;
+    }
 
     /// <summary>Returns where <paramref name="substring"/> occurs in <paramref name="record"/>: <c>message</c>,
     /// <c>property Key</c>, <c>scope value Key</c>, <c>scope item</c>, <c>scope</c>, <c>exception Type</c>, or
     /// <c>exception Type (inner, depth N)</c>, each once, in the order of the search: the first
-    /// <see cref="LocationLimit"/>, then <c>... (N more)</c>.</summary>
+    /// <see cref="LocationLimit"/>, then <c>... (N more)</c>, and a note when a scope that is not materialized did not
+    /// end within <see cref="ValueShapes.LazyPairLimit"/> pairs, whose rest was not read.</summary>
     /// <param name="record">The record.</param>
     /// <param name="substring">The substring to look for.</param>
     /// <param name="comparison">The string comparison.</param>
-    /// <returns>The locations; empty when the substring does not occur.</returns>
+    /// <returns>The locations; empty when the substring does not occur where it was searched.</returns>
     internal static IReadOnlyList<string> Locate(FakeLogRecord record, string substring, StringComparison comparison)
     {
         List<string> locations = [];
@@ -76,6 +95,8 @@ internal sealed class RecordText
         var more = search._noted.Count - locations.Count;
         if (more > 0)
             locations.Add("... (" + more.ToString(CultureInfo.InvariantCulture) + " more)");
+        if (locations.Count > 0 && search._unended is not null)
+            locations.Add("... (a scope that is not materialized was read up to " + ValueShapes.LazyPairLimit.ToString("N0", CultureInfo.InvariantCulture) + " pairs)");
         return locations;
     }
 
@@ -135,7 +156,7 @@ internal sealed class RecordText
     private void SearchScopeContents(object scope)
     {
         if (ValueShapes.PairSequence(scope, scope: true) is { } pairs)
-            SearchScopePairs(pairs, materialized: ValueShapes.HasElements(scope));
+            SearchScopePairs(scope, pairs, materialized: ValueShapes.HasElements(scope));
         else if (ValueShapes.Items(scope) is { } items && _path.Add(scope))
         {
             foreach (var item in items.Taken.TakeWhile(_ => !Done))
@@ -146,17 +167,22 @@ internal sealed class RecordText
 
     /// <summary>Searches the values of a scope's pairs, reading one pair at a time, so a long or endless sequence of pairs
     /// is never held in memory. The reading stops at the first hit; when every location is noted, it goes on through a
-    /// materialized scope, but stops a scope that is not materialized (it could be endless) at its own first hit. A reading
-    /// that throws <see cref="InvalidOperationException"/>, as a collection changed while it is read does, ends there;
-    /// hits before it count.</summary>
+    /// materialized scope, but stops a scope that is not materialized (it could be endless) at its own first hit, or
+    /// where <see cref="ValueShapes.BoundedPairs"/> ends it, after <see cref="ValueShapes.LazyPairLimit"/> pairs of the
+    /// source, noted as unended. A reading that throws <see cref="InvalidOperationException"/>, as a collection changed
+    /// while it is read does, ends there; hits before it count.</summary>
+    /// <param name="scope">The scope.</param>
     /// <param name="pairs">The pairs, as <see cref="ValueShapes.PairSequence"/> reads them.</param>
     /// <param name="materialized">Whether the scope is a materialized collection.</param>
-    private void SearchScopePairs(IEnumerable<KeyValuePair<string, object?>> pairs, bool materialized)
+    private void SearchScopePairs(object scope, IEnumerable<KeyValuePair<string, object?>> pairs, bool materialized)
     {
         var hitsBefore = _hits;
         using var reader = pairs.GetEnumerator();
         while (!Done && (materialized || _hits == hitsBefore) && TryMoveNext(reader))
             SearchValue(reader.Current.Value, "scope value", reader.Current.Key, depth: 0);
+
+        if (pairs is ValueShapes.BoundedPairs { Unended: true })
+            _unended ??= scope;
     }
 
     /// <summary>Moves <paramref name="reader"/> to the next element; <see langword="false"/> at the end, or when the

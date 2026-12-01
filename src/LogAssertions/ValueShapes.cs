@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 
@@ -26,6 +27,22 @@ internal static class ValueShapes
     /// level more.</summary>
     internal const int MaxDepth = 3;
 
+    /// <summary>The most pairs read from a scope that is not materialized, which can be endless, by a reader that has
+    /// not decided yet: far more than a real scope carries, few enough to stop within a second. A reader that gets that
+    /// far without the scope ending throws the exception of <see cref="Unending"/> instead of reading on.</summary>
+    internal const int LazyPairLimit = 1_000_000;
+
+    /// <summary>Returns the exception for a scope that is not materialized and did not end within
+    /// <see cref="LazyPairLimit"/> pairs.</summary>
+    /// <param name="reader">Who read the scope and what it did not find, such as <c>ContainingAnywhere found no "x"
+    /// in</c>.</param>
+    /// <param name="scope">The scope.</param>
+    /// <param name="consequence">What the reader cannot do, such as <c>it cannot tell whether the rest holds it</c>.</param>
+    /// <returns>The exception.</returns>
+    internal static InvalidOperationException Unending(string reader, object scope, string consequence) => new(string.Create(
+        CultureInfo.InvariantCulture,
+        $"{reader} the first {LazyPairLimit:N0} pairs of a scope that is not materialized ({scope.GetType().Name}), and the scope did not end there, so {consequence}: such a scope can be endless. Log the scope as a materialized collection, such as a Dictionary<string, object?> or a list of pairs."));
+
     /// <summary>Returns the key/value pairs of <paramref name="value"/>, up to <paramref name="limit"/> of them, with how
     /// many there are, read as <see cref="PairSequence"/> reads them; or <see langword="null"/> when it is not a key/value
     /// shape or its enumeration failed. A materialized shape is counted in full; a scope that is not materialized (it
@@ -43,13 +60,15 @@ internal static class ValueShapes
     /// <c>KeyValuePair&lt;string, object?&gt;</c> or <c>KeyValuePair&lt;string, string?&gt;</c> pairs, or a dictionary. A
     /// scope itself (<paramref name="scope"/>) is read as pairs whenever it is an <c>IEnumerable&lt;KeyValuePair&lt;string,
     /// object?&gt;&gt;</c>, materialized or not: that is the contract of a logging scope, which logging providers and
-    /// <c>WithScopeProperty</c> enumerate too. The source is enumerated only as the sequence is.</summary>
+    /// <c>WithScopeProperty</c> enumerate too; one that is not materialized as <see cref="BoundedPairs"/>, up to
+    /// <see cref="LazyPairLimit"/> pairs of its own. The source is enumerated only as the sequence is.</summary>
     /// <param name="value">The value.</param>
     /// <param name="scope">Whether <paramref name="value"/> is a scope itself, not a value inside one.</param>
     /// <returns>The pairs, or <see langword="null"/>.</returns>
     internal static IEnumerable<KeyValuePair<string, object?>>? PairSequence(object value, bool scope = false) => value switch
     {
         IReadOnlyCollection<KeyValuePair<string, object?>> objects => ObjectPairs(objects),
+        IEnumerable<KeyValuePair<string, object?>> objects when scope && !HasElements(objects) => new BoundedPairs(objects),
         IEnumerable<KeyValuePair<string, object?>> objects when scope => ObjectPairs(objects),
         IReadOnlyCollection<KeyValuePair<string, string?>> strings => StringPairs(strings),
         IDictionary dictionary => Entries(dictionary),
@@ -122,7 +141,7 @@ internal static class ValueShapes
     /// at the limit; without one it counts every element, unless <paramref name="countAll"/> is
     /// <see langword="false"/>: then it stops at the first element past the limit and leaves the total unknown. Returns
     /// <see langword="null"/> when the enumeration throws <see cref="InvalidOperationException"/>, as a collection changed
-    /// while it is read does.</summary>
+    /// while it is read does. A <see cref="BoundedPairs"/> that stopped at its limit leaves the total unknown too.</summary>
     /// <typeparam name="T">The element type.</typeparam>
     /// <param name="source">The elements.</param>
     /// <param name="limit">The most elements to keep.</param>
@@ -149,7 +168,7 @@ internal static class ValueShapes
             return null;
         }
 
-        return new Read<T>(taken, total ?? counted);
+        return source is BoundedPairs { Unended: true } ? new Read<T>(taken, Total: null) : new Read<T>(taken, total ?? counted);
     }
 
     /// <summary>Returns a key/value pair whose missing key reads as the word null, as a missing value
@@ -189,6 +208,40 @@ internal static class ValueShapes
     /// <param name="key">The key.</param>
     /// <returns><see langword="true"/> for <c>{OriginalFormat}</c>.</returns>
     private static bool IsTemplate(string key) => string.Equals(key, LogAssertionRendering.OriginalFormatKey, StringComparison.Ordinal);
+
+    /// <summary>The pairs of a scope that is not materialized, which can be endless, read one at a time up to
+    /// <see cref="LazyPairLimit"/> pairs of the source, its template pairs included, and returned as
+    /// <see cref="ObjectPairs"/> returns them. A source that goes on past the limit ends the sequence there and sets
+    /// <see cref="Unended"/>, so a tail of template pairs, of which nothing is returned, cannot keep a reader
+    /// waiting.</summary>
+    /// <param name="source">The scope's pairs.</param>
+    internal sealed class BoundedPairs(IEnumerable<KeyValuePair<string, object?>> source) : IEnumerable<KeyValuePair<string, object?>>
+    {
+        /// <summary>Whether the last reading stopped at the limit while the source went on.</summary>
+        internal bool Unended { get; private set; }
+
+        /// <inheritdoc/>
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator()
+        {
+            Unended = false;
+            var read = 0;
+            foreach (var pair in source)
+            {
+                if (read == LazyPairLimit)
+                {
+                    Unended = true;
+                    yield break;
+                }
+
+                read++;
+                if (!IsTemplate(pair.Key))
+                    yield return Keyed(pair.Key, pair.Value);
+            }
+        }
+
+        /// <inheritdoc/>
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 
     /// <summary>Elements read from a collection: the first ones, and how many the collection holds.</summary>
     /// <typeparam name="T">The element type.</typeparam>

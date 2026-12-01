@@ -126,8 +126,11 @@ public static class LogFilter
     /// <see cref="System.Collections.ICollection"/>, an <c>IReadOnlyCollection&lt;object?&gt;</c>, a tuple, a key/value
     /// collection), and a scope that is an <c>IEnumerable&lt;KeyValuePair&lt;string, object?&gt;&gt;</c>, the contract of
     /// a logging scope that logging providers enumerate too, also when it is not materialized: its pairs are read one at a
-    /// time, up to the first hit. Each read enumerates such a scope again, so a sequence that can be read only once is used
-    /// up by the first read, and a later assertion finds no pairs in it. Any other enumerable (a lazy query, a generator, a
+    /// time, up to the first hit, and up to 1,000,000 pairs: when the substring is found nowhere in the record and such a
+    /// scope goes on past them, <see cref="ILogRecordFilter.Matches"/> throws <see cref="InvalidOperationException"/>
+    /// instead of reading on, as the rest of the scope could hold the substring and the scope can be endless. Each read
+    /// enumerates such a scope again, so a sequence that can be read only once is used up by the first read, and a later
+    /// assertion finds no pairs in it. Any other enumerable (a lazy query, a generator, a
     /// one-shot or consuming sequence) is read by its own text, and a collection that throws
     /// <see cref="InvalidOperationException"/> while it is read (changed meanwhile, or a default
     /// <c>ImmutableArray&lt;T&gt;</c>) by its text too. A scope is read when the filter runs, as the collector holds it by
@@ -482,6 +485,9 @@ public static class LogFilter
     /// <param name="key">The scope-property key. Must be non-null.</param>
     /// <param name="value">The expected scope-property value; compared via <see cref="object.Equals(object?, object?)"/>.</param>
     /// <returns>A filter accepting records with a matching scope property.</returns>
+    /// <remarks>A scope of pairs that is not materialized, which can be endless, is read up to 1,000,000 pairs: when no scope
+    /// of the record matches and such a scope goes on past them, <see cref="ILogRecordFilter.Matches"/> throws
+    /// <see cref="InvalidOperationException"/> instead of reading on.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is <see langword="null"/>.</exception>
     public static ILogRecordFilter WithScopeProperty(string key, object? value)
     {
@@ -498,7 +504,10 @@ public static class LogFilter
     /// example a caller-info scope whose <c>CallerFile</c> / <c>CallerLine</c> / <c>CallerMember</c>
     /// are captured at the production log site). The value-bearing overloads assert a value; this one
     /// asserts only that the key is present. A scope property whose value is <see langword="null"/>
-    /// still counts as present.</remarks>
+    /// still counts as present.
+    /// A scope of pairs that is not materialized, which can be endless, is read up to 1,000,000 pairs: when no scope
+    /// of the record matches and such a scope goes on past them, <see cref="ILogRecordFilter.Matches"/> throws
+    /// <see cref="InvalidOperationException"/> instead of reading on.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is <see langword="null"/>.</exception>
     public static ILogRecordFilter WithScopeProperty(string key)
     {
@@ -512,6 +521,9 @@ public static class LogFilter
     /// <param name="key">The scope-property key. Must be non-null.</param>
     /// <param name="predicate">A predicate over the scope-property value.</param>
     /// <returns>A filter accepting records whose scope-property value satisfies the predicate.</returns>
+    /// <remarks>A scope of pairs that is not materialized, which can be endless, is read up to 1,000,000 pairs: when no scope
+    /// of the record matches and such a scope goes on past them, <see cref="ILogRecordFilter.Matches"/> throws
+    /// <see cref="InvalidOperationException"/> instead of reading on.</remarks>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
     public static ILogRecordFilter WithScopeProperty(string key, Func<object?, bool> predicate)
     {
@@ -536,7 +548,10 @@ public static class LogFilter
     /// type than <typeparamref name="T"/> never matches. Use this in place of the
     /// <see cref="WithScopeProperty(string, object?)"/> object overload when the scope value is a
     /// known type (for example <see cref="Guid"/> or <see cref="int"/>) to avoid boxing-comparison
-    /// boilerplate at the call site.</remarks>
+    /// boilerplate at the call site.
+    /// A scope of pairs that is not materialized, which can be endless, is read up to 1,000,000 pairs: when no scope
+    /// of the record matches and such a scope goes on past them, <see cref="ILogRecordFilter.Matches"/> throws
+    /// <see cref="InvalidOperationException"/> instead of reading on.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is <see langword="null"/>.</exception>
     public static ILogRecordFilter WithScopeProperty<T>(string key, T value)
     {
@@ -555,7 +570,10 @@ public static class LogFilter
     /// <param name="predicate">A predicate over the typed scope value. Must be non-null.</param>
     /// <returns>A filter accepting records whose typed scope-property value satisfies the predicate.</returns>
     /// <remarks>A scope value whose runtime type is not <typeparamref name="T"/> never reaches the
-    /// predicate.</remarks>
+    /// predicate.
+    /// A scope of pairs that is not materialized, which can be endless, is read up to 1,000,000 pairs: when no scope
+    /// of the record matches and such a scope goes on past them, <see cref="ILogRecordFilter.Matches"/> throws
+    /// <see cref="InvalidOperationException"/> instead of reading on.</remarks>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
     public static ILogRecordFilter WithScopeProperty<T>(string key, Func<T, bool> predicate)
     {
@@ -579,6 +597,9 @@ public static class LogFilter
     /// <see cref="object.Equals(object?, object?)"/> for values; keys are compared ordinal.</para>
     /// <para>The dictionary is snapshotted on construction; mutating the input dictionary after
     /// the filter is created does not affect the filter's behavior.</para>
+    /// A scope of pairs that is not materialized, which can be endless, is read up to 1,000,000 pairs: when no scope
+    /// of the record matches and such a scope goes on past them, <see cref="ILogRecordFilter.Matches"/> throws
+    /// <see cref="InvalidOperationException"/> instead of reading on.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="required"/> is <see langword="null"/>.</exception>
     public static ILogRecordFilter WithScopeProperties(IReadOnlyDictionary<string, object?> required)
@@ -667,44 +688,65 @@ public static class LogFilter
     /// <summary>
     /// Walks every active scope on <paramref name="record"/>, looking for a key-value pair whose
     /// key equals <paramref name="key"/> (ordinal) and whose value satisfies
-    /// <paramref name="predicate"/>. Recognizes both <see langword="object"/> and <c>object?</c> value-type
-    /// variants of the <see cref="IEnumerable{T}"/>-of-<see cref="KeyValuePair{TKey, TValue}"/>
+    /// <paramref name="predicate"/>, in the <see cref="IEnumerable{T}"/>-of-<see cref="KeyValuePair{TKey, TValue}"/>
     /// shape used by dictionary scopes and <see cref="LoggerMessage.DefineScope{T1}(string)"/>.
     /// </summary>
     /// <param name="record">The record to inspect.</param>
     /// <param name="key">The scope-property key.</param>
     /// <param name="predicate">The predicate applied to the matched value.</param>
     /// <returns><see langword="true"/> when at least one active scope matched.</returns>
+    /// <exception cref="InvalidOperationException">No scope matched, and a scope that is not materialized did not end
+    /// within <see cref="ValueShapes.LazyPairLimit"/> pairs, so the rest of it could hold a match.</exception>
     private static bool ScopePropertyMatches(FakeLogRecord record, string key, Func<object?, bool> predicate)
     {
+        object? unended = null;
         foreach (var scope in record.Scopes)
         {
-            if (scope is null)
+            if (scope is not IEnumerable<KeyValuePair<string, object?>> pairs)
                 continue;
 
-            if (TryMatchScope<object?>(scope, key, predicate) || TryMatchScope<object>(scope, key, predicate))
+            var matched = ScopeMatches(scope, pairs, key, predicate);
+            if (matched is true)
                 return true;
+
+            if (matched is null)
+                unended ??= scope;
+        }
+
+        if (unended is not null)
+        {
+            var shown = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key));
+            throw ValueShapes.Unending("WithScopeProperty found no matching pair with the key \"" + shown + "\" in", unended, "it cannot tell whether the rest holds one");
         }
 
         return false;
     }
 
     /// <summary>
-    /// Inspects a single scope cast to <see cref="IEnumerable{T}"/> over
-    /// <see cref="KeyValuePair{TKey, TValue}"/> with string keys, returning <see langword="true"/>
-    /// when the scope contains an entry whose key equals <paramref name="key"/> (ordinal) and
-    /// whose value satisfies <paramref name="predicate"/>.
+    /// Returns whether <paramref name="pairs"/> hold an entry whose key equals <paramref name="key"/> (ordinal) and whose
+    /// value satisfies <paramref name="predicate"/>. A scope that is not materialized, which can be endless, is read up
+    /// to <see cref="ValueShapes.LazyPairLimit"/> pairs.
     /// </summary>
-    /// <typeparam name="TValue">The value type of the scope's key-value pairs.</typeparam>
     /// <param name="scope">The scope object.</param>
+    /// <param name="pairs">The scope's pairs.</param>
     /// <param name="key">The scope-property key.</param>
     /// <param name="predicate">The predicate applied to the matched value.</param>
-    /// <returns><see langword="true"/> when the scope matches.</returns>
-    private static bool TryMatchScope<TValue>(object scope, string key, Func<object?, bool> predicate)
+    /// <returns><see langword="true"/> when the scope matches, <see langword="false"/> when it ended without a match, and
+    /// <see langword="null"/> when it is not materialized and did not end within the limit.</returns>
+    private static bool? ScopeMatches(object scope, IEnumerable<KeyValuePair<string, object?>> pairs, string key, Func<object?, bool> predicate)
     {
-        if (scope is not IEnumerable<KeyValuePair<string, TValue>> kvps)
-            return false;
+        var materialized = ValueShapes.HasElements(scope);
+        var read = 0;
+        foreach (var pair in pairs)
+        {
+            if (!materialized && read == ValueShapes.LazyPairLimit)
+                return null;
 
-        return kvps.Any(kvp => string.Equals(kvp.Key, key, StringComparison.Ordinal) && predicate(kvp.Value));
+            read++;
+            if (string.Equals(pair.Key, key, StringComparison.Ordinal) && predicate(pair.Value))
+                return true;
+        }
+
+        return false;
     }
 }

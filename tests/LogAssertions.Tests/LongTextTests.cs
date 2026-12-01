@@ -208,6 +208,161 @@ internal sealed class LongTextTests
         await Assert.That(filter.Matches(record)).IsFalse();
     }
 
+    /// <summary>A scope of pairs that is not materialized and holds no hit is read up to 1,000,000 pairs: one that ends
+    /// there is decided, and one that goes on throws instead of reading on (it could be endless), so a hit past the limit
+    /// never reads as absent.</summary>
+    [Test]
+    public async Task UnmaterializedPairs_AreReadUpToTheLimit(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var filter = LogFilter.ContainingAnywhere(Secret, StringComparison.Ordinal);
+
+        await Assert.That(filter.Matches(InScope(Lazy(ValueShapes.LazyPairLimit, hitAt: -1)))).IsFalse();
+        await Assert.That(filter.Matches(InScope(Lazy(ValueShapes.LazyPairLimit, hitAt: ValueShapes.LazyPairLimit - 1)))).IsTrue();
+        await Assert.That(() => filter.Matches(InScope(Endless(hitAt: ValueShapes.LazyPairLimit)))).Throws<InvalidOperationException>();
+
+        var unended = await Assert.That(() => filter.Matches(InScope(Endless(hitAt: -1)))).Throws<InvalidOperationException>();
+        await Assert.That(unended!.Message).StartsWith(
+            "ContainingAnywhere found no \"S3cr3t\" in the first 1,000,000 pairs of a scope that is not materialized (",
+            StringComparison.Ordinal);
+        await Assert.That(unended.Message).EndsWith(
+            "), and the scope did not end there, so it cannot tell whether the rest holds it: such a scope can be endless. "
+            + "Log the scope as a materialized collection, such as a Dictionary<string, object?> or a list of pairs.",
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>A scope not read to its end leaves the verdict to the rest of the record: a hit in a later scope or in the
+    /// exception decides it, and the found-in line notes the scope; without a hit there is no found-in line.</summary>
+    [Test]
+    public async Task UnendedScope_LeavesTheVerdictToTheRestOfTheRecord(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Pairs");
+        using (logger.BeginScope(Endless(hitAt: -1)))
+        {
+            using (logger.BeginScope(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Token"] = Secret }))
+                logger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+            logger.Log(LogLevel.Error, default, "m", new FormatException(Secret), static (state, _) => state);
+            logger.Log(LogLevel.Error, default, Secret, new FormatException(Secret), static (state, _) => state);
+        }
+
+        var records = collector.GetSnapshot();
+
+        await Assert.That(RecordText.Contains(records[0], Secret, StringComparison.Ordinal)).IsTrue();
+        await Assert.That(RecordText.Contains(records[1], Secret, StringComparison.Ordinal)).IsTrue();
+        await Assert.That(string.Join(", ", RecordText.Locate(records[2], Secret, StringComparison.Ordinal)))
+            .IsEqualTo("message, exception FormatException, ... (a scope that is not materialized was read up to 1,000,000 pairs)");
+        await Assert.That(RecordText.Locate(InScope(Endless(hitAt: -1)), Secret, StringComparison.Ordinal)).IsEmpty();
+    }
+
+    /// <summary><see cref="LogFilter.WithScopeProperty(string)"/> reads a scope that is not materialized up to the same
+    /// limit: a match decides, also in a later scope, a materialized scope is read in full, and a scope that goes on
+    /// without a match throws instead of reading on.</summary>
+    [Test]
+    public async Task ScopeProperty_ReadsAnUnmaterializedScopeUpToTheLimit(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        List<KeyValuePair<string, object?>> materialized = [.. Lazy(ValueShapes.LazyPairLimit + 1, hitAt: -1)];
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Pairs");
+        using (logger.BeginScope(Endless(hitAt: -1)))
+        using (logger.BeginScope(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+            logger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+
+        await Assert.That(LogFilter.WithScopeProperty("k3", "x").Matches(InScope(Endless(hitAt: -1)))).IsTrue();
+        await Assert.That(LogFilter.WithScopeProperty("Tenant", "acme").Matches(collector.LatestRecord)).IsTrue();
+        await Assert.That(LogFilter.WithScopeProperty("Tenant").Matches(InScope(materialized))).IsFalse();
+
+        var unended = await Assert.That(() => LogFilter.WithScopeProperty("Tenant").Matches(InScope(Endless(hitAt: -1))))
+            .Throws<InvalidOperationException>();
+        await Assert.That(unended!.Message).StartsWith(
+            "WithScopeProperty found no matching pair with the key \"Tenant\" in the first 1,000,000 pairs of a scope that is not materialized (",
+            StringComparison.Ordinal);
+        await Assert.That(unended.Message).Contains("so it cannot tell whether the rest holds one: ", StringComparison.Ordinal);
+    }
+
+    /// <summary>The snapshot renderer writes a scope that is not materialized in full when it ends within the limit, and
+    /// throws when it goes on, instead of growing its text without end.</summary>
+    [Test]
+    public async Task SnapshotRenderer_StopsAtAnUnendedScope(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector finite = new();
+        FakeLogger finiteLogger = new(finite, "Pairs");
+        using (finiteLogger.BeginScope(Lazy(3, hitAt: -1)))
+            finiteLogger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+        FakeLogCollector endless = new();
+        FakeLogger endlessLogger = new(endless, "Pairs");
+        using (endlessLogger.BeginScope(Endless(hitAt: -1)))
+            endlessLogger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+
+        await Assert.That(LogSnapshotRenderer.Render(finite)).Contains("scope: k0=x, k1=x, k2=x", StringComparison.Ordinal);
+
+        var unended = await Assert.That(() => LogSnapshotRenderer.Render(endless)).Throws<InvalidOperationException>();
+        await Assert.That(unended!.Message).StartsWith(
+            "LogSnapshotRenderer wrote the first 1,000,000 pairs of a scope that is not materialized (",
+            StringComparison.Ordinal);
+        await Assert.That(unended.Message).Contains("so it cannot write the scope in full: ", StringComparison.Ordinal);
+    }
+
+    /// <summary>The limit counts every pair of the source, the template pairs that are left out included: an endless tail
+    /// of <c>{OriginalFormat}</c> pairs ends the search with the throw and the scope line of a dump with
+    /// <c>... (more)</c>, instead of waiting for a pair that never comes.</summary>
+    [Test]
+    public async Task TemplateTail_CountsTowardTheLimit(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Pairs");
+        using (logger.BeginScope(TemplateTail()))
+            logger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+
+        await Assert.That(() => RecordText.Contains(collector.LatestRecord, Secret, StringComparison.Ordinal)).Throws<InvalidOperationException>();
+        await Assert.That(Dump(collector).Split(Environment.NewLine)).Contains("    scope: Token=x, ... (more)");
+    }
+
+    /// <summary>The other readers decide a scope of exactly 1,000,000 pairs and throw past it: every
+    /// <c>WithScopeProperty</c> overload, and the snapshot renderer.</summary>
+    [Test]
+    public async Task OtherReaders_DecideAScopeOfExactlyTheLimit(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Pairs");
+        using (logger.BeginScope(Lazy(ValueShapes.LazyPairLimit, hitAt: -1)))
+            logger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+        var endless = InScope(Endless(hitAt: -1));
+
+        await Assert.That(LogFilter.WithScopeProperty("Tenant").Matches(collector.LatestRecord)).IsFalse();
+        await Assert.That(LogSnapshotRenderer.Render(collector)).Contains("k999999=x", StringComparison.Ordinal);
+        await Assert.That(() => LogFilter.WithScopeProperty("Tenant", "acme").Matches(endless)).Throws<InvalidOperationException>();
+        await Assert.That(() => LogFilter.WithScopeProperty("Tenant", static _ => true).Matches(endless)).Throws<InvalidOperationException>();
+        await Assert.That(() => LogFilter.WithScopeProperty<int>("Tenant", 1).Matches(endless)).Throws<InvalidOperationException>();
+        await Assert.That(() => LogFilter.WithScopeProperty<int>("Tenant", static _ => true).Matches(endless)).Throws<InvalidOperationException>();
+        await Assert.That(() => LogFilter.WithScopeProperties(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Tenant"] = "acme" }).Matches(endless))
+            .Throws<InvalidOperationException>();
+    }
+
+    /// <summary>Only a scope of pairs that is not materialized is bounded: one that is a materialized collection without
+    /// being a collection of pairs is read as before, and the bounded pairs read the same through the non-generic
+    /// interface.</summary>
+    [Test]
+    public async Task PairScopes_AreBoundedOnlyWhenNotMaterialized(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var lazy = ValueShapes.PairSequence(Lazy(2, hitAt: 1), scope: true);
+        var read = 0;
+        foreach (var pair in (IEnumerable)lazy!)
+            read += pair is KeyValuePair<string, object?> ? 1 : 0;
+
+        await Assert.That(lazy).IsTypeOf<ValueShapes.BoundedPairs>();
+        await Assert.That(read).IsEqualTo(2);
+        await Assert.That(ValueShapes.PairSequence(new CollectionPairs(), scope: true)).IsNotTypeOf<ValueShapes.BoundedPairs>();
+        await Assert.That(string.Join(", ", RecordText.Locate(InScope(new CollectionPairs()), Secret, StringComparison.Ordinal)))
+            .IsEqualTo("scope value Token");
+    }
+
     /// <summary>Returns the record logged inside <paramref name="scope"/>.</summary>
     /// <param name="scope">The scope.</param>
     /// <returns>The record.</returns>
@@ -221,11 +376,27 @@ internal sealed class LongTextTests
     }
 
     /// <summary>Returns pairs without end, <see cref="Secret"/> as the value of pair <paramref name="hitAt"/>.</summary>
-    /// <param name="hitAt">The index of the pair that holds the secret.</param>
+    /// <param name="hitAt">The index of the pair that holds the secret, or -1 for none.</param>
     /// <returns>The pairs.</returns>
-    private static IEnumerable<KeyValuePair<string, object?>> Endless(int hitAt)
+    private static IEnumerable<KeyValuePair<string, object?>> Endless(int hitAt) => Lazy(int.MaxValue, hitAt);
+
+    /// <summary>Returns the pair <c>Token=x</c>, then <c>{OriginalFormat}</c> pairs without end.</summary>
+    /// <returns>The pairs.</returns>
+    private static IEnumerable<KeyValuePair<string, object?>> TemplateTail()
     {
+        yield return new("Token", "x");
         for (var i = 0; i < int.MaxValue; i++)
+            yield return new("{OriginalFormat}", "m");
+    }
+
+    /// <summary>Returns <paramref name="count"/> pairs, not materialized, <see cref="Secret"/> as the value of pair
+    /// <paramref name="hitAt"/> and <c>x</c> as every other value.</summary>
+    /// <param name="count">The number of pairs.</param>
+    /// <param name="hitAt">The index of the pair that holds the secret, or -1 for none.</param>
+    /// <returns>The pairs.</returns>
+    private static IEnumerable<KeyValuePair<string, object?>> Lazy(int count, int hitAt)
+    {
+        for (var i = 0; i < count; i++)
             yield return new("k" + i.ToString(CultureInfo.InvariantCulture), i == hitAt ? Secret : "x");
     }
 
@@ -256,6 +427,32 @@ internal sealed class LongTextTests
             while (_left.TryDequeue(out var pair))
                 yield return pair;
         }
+
+        /// <inheritdoc/>
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>A scope of pairs that is a materialized collection (a non-generic <see cref="ICollection"/>) without being
+    /// a collection of pairs.</summary>
+    private sealed class CollectionPairs : ICollection, IEnumerable<KeyValuePair<string, object?>>
+    {
+        /// <summary>The pairs.</summary>
+        private readonly KeyValuePair<string, object?>[] _pairs = [new("Token", Secret)];
+
+        /// <inheritdoc/>
+        public int Count => _pairs.Length;
+
+        /// <inheritdoc/>
+        public bool IsSynchronized => false;
+
+        /// <inheritdoc/>
+        public object SyncRoot => _pairs;
+
+        /// <inheritdoc/>
+        public void CopyTo(Array array, int index) => _pairs.CopyTo(array, index);
+
+        /// <inheritdoc/>
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() => ((IEnumerable<KeyValuePair<string, object?>>)_pairs).GetEnumerator();
 
         /// <inheritdoc/>
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

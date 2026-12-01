@@ -101,12 +101,49 @@ internal sealed class LazyScopeFailureTests
         cancellationToken.ThrowIfCancellationRequested();
         FakeLogCollector collector = new();
         FakeLogger logger = new(collector, "Auth");
-        using (logger.BeginScope(Endless()))
+        using (logger.BeginScope(Endless(first: "hunter2")))
             DirectLog.Write(logger, "signed in");
 
         var exception = await CatchAsync(async () => await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal));
 
         await Assert.That(exception!.Message).Contains("found \"hunter2\" in: scope value Token", StringComparison.Ordinal);
+    }
+
+    /// <summary>An endless scope of pairs without the secret makes the assertion throw, naming the scope, instead of
+    /// reading on forever, on <c>HasNotLogged</c> and in the wait of <c>WillLog</c>: the pairs it did not read never pass
+    /// as free of the secret.</summary>
+    [Test]
+    public async Task EndlessPairScope_WithoutTheSecret_ThrowsInsteadOfHanging(CancellationToken cancellationToken)
+    {
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Auth");
+        using (logger.BeginScope(Endless(first: "x")))
+            DirectLog.Write(logger, "signed in");
+
+        var unended = await Assert.That(async () => await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal))
+            .Throws<InvalidOperationException>();
+        var waited = await Assert.That(async () => await Assert.That(collector).WillLog(TimeSpan.FromSeconds(20), cancellationToken).ContainingAnywhere("hunter2", StringComparison.Ordinal))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(unended!.Message).StartsWith("ContainingAnywhere found no \"hunter2\" in the first 1,000,000 pairs", StringComparison.Ordinal);
+        await Assert.That(waited!.Message).IsEqualTo(unended.Message);
+    }
+
+    /// <summary>A secret in the message of a record with an endless scope without it fails the assertion and names where
+    /// it was found, with a note on the scope not read to its end.</summary>
+    [Test]
+    public async Task SecretInTheMessage_WithAnEndlessScope_FailsWithWhereItWas(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Auth");
+        using (logger.BeginScope(Endless(first: "x")))
+            DirectLog.Write(logger, "token hunter2");
+
+        var exception = await CatchAsync(async () => await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal));
+
+        await Assert.That(exception!.Message)
+            .Contains("found \"hunter2\" in: message, ... (a scope that is not materialized was read up to 1,000,000 pairs)", StringComparison.Ordinal);
     }
 
     /// <summary>A default <c>ImmutableArray&lt;T&gt;</c> in a scope, which throws already when its count is read, leaves
@@ -127,11 +164,13 @@ internal sealed class LazyScopeFailureTests
         await Assert.That(exception.Message).Contains("[info] Batch: item", StringComparison.Ordinal);
     }
 
-    /// <summary>Returns pairs without end, the first one <c>Token=hunter2</c>.</summary>
+    /// <summary>Returns pairs without end, the first one <c>Token</c> with <paramref name="first"/> as its value, every
+    /// other value <c>x</c>.</summary>
+    /// <param name="first">The value of the first pair.</param>
     /// <returns>The pairs.</returns>
-    private static IEnumerable<KeyValuePair<string, object?>> Endless()
+    private static IEnumerable<KeyValuePair<string, object?>> Endless(string first)
     {
-        yield return new("Token", "hunter2");
+        yield return new("Token", first);
         for (var i = 0; i < int.MaxValue; i++)
             yield return new("k" + i.ToString(CultureInfo.InvariantCulture), "x");
     }
