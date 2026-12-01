@@ -23,11 +23,11 @@ namespace LogAssertions.TUnit.Tests;
 internal sealed class FloorGuardDecisionTableTests
 {
     private const string Vacuous =
-        "this assertion only matches records at level Debug or below, but the collector's capture floor is Information, "
+        "this assertion only matches records at level Debug or below, while the collector's capture floor is Information, "
         + "so records below Information were never captured and the check is vacuously true.";
 
     private const string FloorNote =
-        "0 record(s) matched: this assertion only matches records at level Debug or below, but the collector's capture "
+        "0 record(s) matched: this assertion only matches records at level Debug or below, while the collector's capture "
         + "floor is Information, so no such record was captured.";
 
     /// <summary>Where the chain's levels sit relative to the floor.</summary>

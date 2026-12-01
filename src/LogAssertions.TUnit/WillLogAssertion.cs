@@ -229,6 +229,8 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
         if (TryDescribeUncapturedFloor(collector, out var floorMessage))
             return AssertionResult.Failed(floorMessage);
 
+        // The property-key check waits for the wait's end: a record of the definition that lacks a key at the start can be
+        // followed by one that carries it (a conditional enricher), so only the records held when no match came count.
         using var timeout = new CancellationTokenSource(_timeout, _timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, _cancellationToken);
         try
@@ -241,7 +243,9 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
                 ? $"the wait timed out after {_timeout:c}"
                 : "the wait was canceled";
             var snapshot = collector.GetSnapshot();
-            return AssertionResult.Failed(BuildFailureMessage($"{headline} with {GetMatches(snapshot).Count} record(s) matched", snapshot));
+            return AssertionResult.Failed(
+                DescribeUnreachableKey(snapshot)
+                ?? BuildChainFailureMessage($"{headline} with {GetMatches(snapshot).Count} record(s) matched", snapshot));
         }
     }
 
@@ -255,13 +259,14 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
         var filter = CombinedFilter();
         while (true)
         {
-            _ = await collector.WaitForLogsAsync(filter, _count.Min, cancellationToken).ConfigureAwait(false);
+            _ = await FakeLogCollectorWaitExtensions.WaitForMatchesAsync(
+                collector, filter, _count.Min, listRecordsOnCancellation: false, cancellationToken).ConfigureAwait(false);
 
             var snapshot = collector.GetSnapshot();
             var matches = GetMatches(snapshot);
             if (matches.Count > _count.Max)
             {
-                return AssertionResult.Failed(BuildFailureMessage(
+                return AssertionResult.Failed(BuildChainFailureMessage(
                     string.Create(CultureInfo.InvariantCulture, $"{matches.Count} record(s) matched, more than the maximum of {_count.Max}"),
                     snapshot));
             }

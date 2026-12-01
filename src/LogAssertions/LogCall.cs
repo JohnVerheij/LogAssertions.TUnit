@@ -27,6 +27,11 @@ namespace LogAssertions;
 /// </remarks>
 public sealed class LogCall
 {
+    /// <summary>The full name of the state type the logging generator of Microsoft.Extensions.Telemetry logs with: its
+    /// records of one method can carry different keys (a <c>[LogProperties]</c> property that is <see langword="null"/>
+    /// can be left out).</summary>
+    private const string TelemetryStateTypeName = "Microsoft.Extensions.Logging.LoggerMessageState";
+
     /// <summary>The placeholder values, sorted by key then value (ordinal) for order-insensitive comparison.</summary>
     private readonly KeyValuePair<string, string?>[] _sortedProperties;
 
@@ -65,7 +70,8 @@ public sealed class LogCall
 
         var collector = FakeLogCollector.Create(
             new FakeLogCollectorOptions { CollectRecordsForDisabledLogLevels = true });
-        invocation(new FakeLogger(collector));
+        var probe = new ProbeLogger(new FakeLogger(collector));
+        invocation(probe);
 
         var records = collector.GetSnapshot();
         if (records.Count is 0)
@@ -89,7 +95,8 @@ public sealed class LogCall
 
         var record = records[0];
         var properties = PropertiesOf(record);
-        return new LogCall(LogDefinition.FromRecord(record, properties), properties, record.Exception);
+        return new LogCall(
+            LogDefinition.FromRecord(record, properties, recordsShareKeys: !probe.LoggedTelemetryState), properties, record.Exception);
     }
 
     /// <summary>
@@ -150,6 +157,31 @@ public sealed class LogCall
         }
 
         return true;
+    }
+
+    /// <summary>The probe logger of <see cref="Capture"/>: passes every call to a fake logger and notes whether a logged
+    /// state is the one of Microsoft.Extensions.Telemetry's logging generator, read from the state's type name (no
+    /// reflection).</summary>
+    /// <param name="inner">The fake logger that collects the record.</param>
+    private sealed class ProbeLogger(ILogger inner) : ILogger
+    {
+        /// <summary>Whether a logged state came from the logging generator of Microsoft.Extensions.Telemetry.</summary>
+        internal bool LoggedTelemetryState { get; private set; }
+
+        /// <inheritdoc/>
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => inner.BeginScope(state);
+
+        /// <inheritdoc/>
+        public bool IsEnabled(LogLevel logLevel) => inner.IsEnabled(logLevel);
+
+        /// <inheritdoc/>
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            LoggedTelemetryState |= string.Equals(typeof(TState).FullName, TelemetryStateTypeName, StringComparison.Ordinal);
+            inner.Log(logLevel, eventId, state, exception, formatter);
+        }
     }
 
     /// <summary>Sorts key/value pairs by key then value (ordinal) so two captures of the same call compare equal

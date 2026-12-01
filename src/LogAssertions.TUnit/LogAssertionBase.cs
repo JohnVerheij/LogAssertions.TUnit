@@ -38,6 +38,11 @@ namespace LogAssertions.TUnit;
 public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     where TSelf : LogAssertionBase<TSelf>
 {
+    /// <summary>What a floor failure advises: the floor is the minimum level of whichever call built the capture.</summary>
+    private const string FloorAdvice =
+        "Lower the capture floor (the minimum level passed to LogCollectorBuilder.Create, CreateTeed, AddFakeLogging or "
+        + "AddTeedFakeLogging) or assert at a captured level.";
+
     private readonly List<ILogRecordFilter> _filters = [];
 
     /// <summary>
@@ -93,9 +98,9 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
         {
             message = string.Format(
                 CultureInfo.InvariantCulture,
-                "this assertion only matches records at level {0} or below, but the collector's capture floor is {1}, "
+                "this assertion only matches records at level {0} or below, while the collector's capture floor is {1}, "
                 + "so records below {1} were never captured and the check is vacuously true. "
-                + "Lower the floor (LogCollectorBuilder.Create with a lower minimumLevel) or assert at a captured level.",
+                + FloorAdvice,
                 highest,
                 floor);
             return true;
@@ -120,9 +125,9 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
         {
             message = string.Format(
                 CultureInfo.InvariantCulture,
-                "this assertion only matches records at level {0} or below, but the collector's capture floor is {1}, "
+                "this assertion only matches records at level {0} or below, while the collector's capture floor is {1}, "
                 + "so no such record was captured. "
-                + "Lower the floor (LogCollectorBuilder.Create with a lower minimumLevel) or assert at a captured level.",
+                + FloorAdvice,
                 highest,
                 floor);
             return true;
@@ -175,6 +180,69 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     /// <returns>The exception; its message names the recorded failure.</returns>
     private protected InvalidOperationException NoMatchAfterRecordedFailure(string terminator) => new(
         $"{terminator} has no match to return: the assertion failed inside Assert.Multiple(), which records the failure instead of throwing it. The failure:{Environment.NewLine}{_failure}");
+
+    /// <summary>Describes a <c>WithProperty</c> check of the chain whose key none of the collected records of a
+    /// definition the chain matches (<c>Matching</c>, <c>MatchingAny</c> or <c>MatchingCall</c>) carries, so the check
+    /// cannot test it; or returns <see langword="null"/>, also when the collector holds no record of those
+    /// definitions. A failing assertion names it in place of the count.</summary>
+    /// <param name="snapshot">The collected records.</param>
+    /// <returns>The explanation, or <see langword="null"/>.</returns>
+    private protected string? DescribeUnreachableKey(IReadOnlyList<FakeLogRecord> snapshot) => PropertyKeyCheck.Describe(_filters, snapshot);
+
+    /// <summary>The filters of the whole chain, for the notes under the records of a failure; a sequence gives the
+    /// filters of all its steps.</summary>
+    private protected virtual IEnumerable<ILogRecordFilter> ChainFilters => _filters;
+
+    /// <summary>Returns the notes to write under each listed record of a failure: where each <c>ContainingAnywhere</c>
+    /// substring of the chain occurs in it. <see langword="null"/> when the chain has no such filter.</summary>
+    /// <returns>The notes, or <see langword="null"/>.</returns>
+    private protected Func<FakeLogRecord, IEnumerable<string>>? RecordNotes()
+    {
+        AnywhereFilter[] anywhere = [.. AnywhereFilter.In(ChainFilters)];
+        return anywhere.Length is 0
+            ? null
+            : record => anywhere.Select(filter => filter.FoundIn(record)).OfType<string>();
+    }
+
+    /// <summary>Renders <paramref name="headline"/>, a blank line, the total count, and the captured records (the last 50,
+    /// as <see cref="AppendCapturedRecords"/> writes them), with the chain's notes under each record.</summary>
+    /// <param name="headline">The first line of the failure.</param>
+    /// <param name="snapshot">All captured records.</param>
+    /// <returns>The multi-line failure message body.</returns>
+    private protected string BuildChainFailureMessage(string headline, IReadOnlyList<FakeLogRecord> snapshot)
+        => LogAssertionRendering.WithCapturedRecords(headline, snapshot, RecordNotes());
+
+    /// <summary>Renders a failure that had matching records: when the captured records the failure lists (the last 50)
+    /// show every match, the usual message; otherwise (an older match would be hidden) the matching records themselves,
+    /// capped as the captured records are, so a matching record is always visible. With the chain's notes under each
+    /// record.</summary>
+    /// <param name="headline">The first line of the failure.</param>
+    /// <param name="matches">The matching records, in capture order.</param>
+    /// <param name="snapshot">All captured records.</param>
+    /// <returns>The multi-line failure message body.</returns>
+    private protected string BuildMatchesFailureMessage(
+        string headline, IReadOnlyList<FakeLogRecord> matches, IReadOnlyList<FakeLogRecord> snapshot)
+    {
+        var shownFrom = Math.Max(0, snapshot.Count - LogAssertionRendering.FailureRecordLimit);
+        if (matches.Count is 0 || snapshot.Skip(shownFrom).Contains(matches[0], ReferenceEqualityComparer.Instance))
+            return BuildChainFailureMessage(headline, snapshot);
+
+        StringBuilder sb = new();
+        sb.Append(headline)
+            .AppendLine()
+            .AppendLine()
+            .Append(CultureInfo.InvariantCulture, $"Matching records ({matches.Count} of {snapshot.Count} captured):")
+            .AppendLine();
+        AppendChainRecords(sb, matches);
+        return sb.ToString();
+    }
+
+    /// <summary>Appends records as <see cref="AppendCapturedRecords"/> does, with the chain's notes under each
+    /// record.</summary>
+    /// <param name="sb">The target string builder.</param>
+    /// <param name="records">The records.</param>
+    private protected void AppendChainRecords(StringBuilder sb, IReadOnlyList<FakeLogRecord> records)
+        => LogAssertionRendering.AppendFailureRecords(sb, records, RecordNotes());
 
     /// <summary>The chain's filters as one filter (a conjunction; with no filters it matches every record).</summary>
     /// <returns>The combined filter.</returns>
@@ -291,6 +359,26 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     }
 
     /// <summary>
+    /// Filters to records that carry <paramref name="substring"/> anywhere: in the formatted message, in a structured property
+    /// value, in a scope, or in the message of an exception. <see cref="Containing"/> searches the formatted message only;
+    /// a secret logged as a property the template does not use, in a scope, or in an inner exception's message escapes
+    /// it. The main use: <c>HasNotLogged().ContainingAnywhere(secret, StringComparison.Ordinal)</c>.
+    /// </summary>
+    /// <param name="substring">The substring to look for. Must be non-null.</param>
+    /// <param name="comparison">The string comparison to apply.</param>
+    /// <returns>This assertion for chaining.</returns>
+    /// <remarks>What is searched is listed on <see cref="LogFilter.ContainingAnywhere"/>: property and scope keys, the
+    /// category, and the event name are not. A failure names, under each listed record, where the substring was found
+    /// (<c>found "hunter2" in: property Password, exception FormatException (inner, depth 1)</c>).</remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="substring"/> is <see langword="null"/>.</exception>
+    public TSelf ContainingAnywhere(string substring, StringComparison comparison)
+    {
+        AddFilter(LogFilter.ContainingAnywhere(substring, comparison));
+        Context.ExpressionBuilder.Append(CultureInfo.InvariantCulture, $".ContainingAnywhere(\"{Lit(substring)}\", {comparison})");
+        return Self;
+    }
+
+    /// <summary>
     /// Filters to records produced by the given <paramref name="definition"/>: equal event ID
     /// (numeric ID plus name) and equal message template. Argument values and level are not
     /// compared: chain <c>WithProperty</c> to pin specific placeholder values and <c>AtLevel</c>
@@ -305,7 +393,7 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     {
         ArgumentNullException.ThrowIfNull(definition);
         AddFilter(LogFilter.Matching(definition));
-        Context.ExpressionBuilder.Append(CultureInfo.InvariantCulture, $".Matching({Lit(definition)})");
+        Context.ExpressionBuilder.Append(CultureInfo.InvariantCulture, $".Matching({LogAssertionRendering.EscapeLineBreaks(definition.ToString())})");
         return Self;
     }
 
@@ -340,7 +428,7 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
         ArgumentNullException.ThrowIfNull(call);
         var captured = LogCall.Capture(call);
         AddFilter(LogFilter.MatchingCall(captured));
-        Context.ExpressionBuilder.Append(CultureInfo.InvariantCulture, $".MatchingCall({Lit(captured)})");
+        Context.ExpressionBuilder.Append(CultureInfo.InvariantCulture, $".MatchingCall({LogAssertionRendering.EscapeLineBreaks(captured.ToString())})");
         return Self;
     }
 
@@ -475,7 +563,7 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     public TSelf WithProperty(string key, string? value)
     {
         AddFilter(LogFilter.WithProperty(key, value));
-        Context.ExpressionBuilder.Append(CultureInfo.InvariantCulture, $".WithProperty(\"{Lit(key)}\", \"{Lit(value)}\")");
+        Context.ExpressionBuilder.Append(CultureInfo.InvariantCulture, $".WithProperty(\"{Lit(key)}\", {(value is null ? "null" : "\"" + Lit(value) + "\"")})");
         return Self;
     }
 
@@ -495,18 +583,20 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     }
 
     /// <summary>
-    /// Filters to records whose structured-state value at <paramref name="key"/> parses to a
-    /// <typeparamref name="T"/> equal to <paramref name="value"/> (compared via
-    /// <see cref="EqualityComparer{T}.Default"/>).
+    /// Filters to records whose structured-state value at <paramref name="key"/> equals <paramref name="value"/> as the
+    /// record stores it: the stored text is the text the record stores for <paramref name="value"/>, or parses back to a
+    /// <typeparamref name="T"/> equal to it (compared via <see cref="EqualityComparer{T}.Default"/>).
     /// </summary>
     /// <typeparam name="T">The parsable value type. Must implement <see cref="IParsable{TSelf}"/>.</typeparam>
     /// <param name="key">The structured-state key. Must be non-null.</param>
     /// <param name="value">The expected typed value.</param>
     /// <returns>This assertion for chaining.</returns>
-    /// <remarks>FakeLogRecord stores structured-state values as their formatted strings; this
-    /// overload parses the stored string back to <typeparamref name="T"/> using
-    /// <see cref="CultureInfo.InvariantCulture"/>, removing the manual <c>int.TryParse(...)</c>
-    /// boilerplate at the call site. A value that is absent or does not parse never matches.</remarks>
+    /// <remarks>FakeLogRecord stores structured-state values as text, with the invariant culture and no format, so a value
+    /// matches at the precision the record keeps: a <see cref="DateTimeOffset"/> or <see cref="DateTime"/> without its
+    /// fraction of a second (a <see cref="DateTime"/> also without its kind), a <see cref="TimeOnly"/> without seconds.
+    /// A failure shows the full value next to the logged text when the two differ:
+    /// <c>CanceledAt = 11/30/2026 14:05:06 +00:00 (logged form of 2026-11-30T14:05:06.1230000+00:00)</c>. A value that is
+    /// absent never matches. See <see cref="LogFilter.WithProperty{T}(string, T)"/>.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is <see langword="null"/>.</exception>
     public TSelf WithProperty<T>(string key, T value) where T : IParsable<T>
     {
@@ -524,7 +614,9 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     /// <param name="predicate">A predicate over the parsed typed value. Must be non-null.</param>
     /// <returns>This assertion for chaining.</returns>
     /// <remarks>The stored string is parsed back to <typeparamref name="T"/> using
-    /// <see cref="CultureInfo.InvariantCulture"/>; a value that is absent or does not parse never matches.</remarks>
+    /// <see cref="CultureInfo.InvariantCulture"/>; a value that is absent or does not parse never matches. The predicate
+    /// sees the value at the precision the record keeps: a <see cref="DateTimeOffset"/> or <see cref="DateTime"/> without
+    /// its fraction of a second, a <see cref="TimeOnly"/> without seconds.</remarks>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
     public TSelf WithProperty<T>(string key, Func<T, bool> predicate) where T : IParsable<T>
     {
@@ -953,27 +1045,8 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     protected static string BuildFailureMessage(int matchCount, IReadOnlyList<FakeLogRecord> snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return BuildFailureMessage(string.Create(CultureInfo.InvariantCulture, $"{matchCount} record(s) matched"), snapshot);
-    }
-
-    /// <summary>
-    /// Renders <paramref name="headline"/>, a blank line, the total count, and the captured records (the last 50, as
-    /// <see cref="AppendCapturedRecords"/> writes them), for use in failure messages.
-    /// </summary>
-    /// <param name="headline">The first line of the failure, for example <c>0 record(s) matched</c>.</param>
-    /// <param name="snapshot">All captured records.</param>
-    /// <returns>The multi-line failure message body.</returns>
-    private protected static string BuildFailureMessage(string headline, IReadOnlyList<FakeLogRecord> snapshot)
-    {
-        StringBuilder sb = new();
-        sb.Append(headline)
-            .AppendLine()
-            .AppendLine()
-            .Append(CultureInfo.InvariantCulture, $"Captured records ({snapshot.Count} total):")
-            .AppendLine();
-
-        AppendCapturedRecords(sb, snapshot);
-        return sb.ToString();
+        return LogAssertionRendering.WithCapturedRecords(
+            string.Create(CultureInfo.InvariantCulture, $"{matchCount} record(s) matched"), snapshot);
     }
 
     /// <summary>

@@ -93,6 +93,7 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
         ArgumentNullException.ThrowIfNull(subSteps);
 
         var subStepFilters = new List<List<ILogRecordFilter>>(subSteps.Length);
+        var subStepTexts = new List<string>(subSteps.Length);
 
         // _isCapturingSubStep guards against a configurator calling Then() / ThenAnyOrder() on
         // the live assertion instance: those would mutate _steps mid-capture and silently
@@ -108,7 +109,13 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
                     throw new ArgumentNullException(nameof(subSteps), "Sub-step configurator must not be null.");
                 var thisSub = new List<ILogRecordFilter>();
                 _currentFilters = thisSub;
+
+                // The configurator's filter calls append their own text; it belongs inside this sub-step's lambda, not
+                // in the outer chain, so it is cut out and written back as "s => s<text>".
+                var mark = Context.ExpressionBuilder.Length;
                 configurator(this);
+                subStepTexts.Add("s => s" + Context.ExpressionBuilder.ToString(mark, Context.ExpressionBuilder.Length - mark));
+                Context.ExpressionBuilder.Length = mark;
                 subStepFilters.Add(thisSub);
             }
         }
@@ -122,7 +129,7 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
         // _currentFilters to it: any subsequent .AtLevel/.Containing calls must land in a NEW
         // strictly-ordered Simple step, not in the AnyOrder step's dead-code Filters list.
         _steps.Add(new SequenceStep(SequenceStepKind.AnyOrder, [], subStepFilters));
-        Context.ExpressionBuilder.Append(CultureInfo.InvariantCulture, $".ThenAnyOrder({subSteps.Length} sub-steps)");
+        Context.ExpressionBuilder.Append(".ThenAnyOrder(").AppendJoin(", ", subStepTexts).Append(')');
         // Open a fresh Simple step so post-AnyOrder filters land somewhere observable.
         // Without this seam step, .ThenAnyOrder(...).Containing("tail") would silently drop
         // "tail" because _currentFilters would point at the AnyOrder step's unread Filters list.
@@ -222,6 +229,9 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
             return Task.FromResult(AssertionResult.Failed("collector was null"));
 
         var snapshot = collector.GetSnapshot();
+        if (DescribeUnreachableKeyInSteps(snapshot) is { } unreachable)
+            return Task.FromResult(AssertionResult.Failed(unreachable));
+
         var recordIndex = 0;
 
         for (var stepIndex = 0; stepIndex < _steps.Count; stepIndex++)
@@ -240,6 +250,24 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
 
         return Task.FromResult(AssertionResult.Passed);
     }
+
+    /// <summary>Describes a <c>WithProperty</c> check of a step whose key none of the collected records of a definition
+    /// the same step matches carries, or returns <see langword="null"/>: each step, and each sub-step of an any-order
+    /// group, is a conjunction of its own.</summary>
+    /// <param name="snapshot">The collected records.</param>
+    /// <returns>The explanation, or <see langword="null"/>.</returns>
+    private string? DescribeUnreachableKeyInSteps(IReadOnlyList<FakeLogRecord> snapshot)
+        => Conjunctions()
+            .Select(filters => PropertyKeyCheck.Describe(filters, snapshot))
+            .FirstOrDefault(static explanation => explanation is not null);
+
+    /// <summary>Returns each conjunction of the sequence: a step's filters, or a sub-step's of an any-order group.</summary>
+    /// <returns>The conjunctions, in order.</returns>
+    private IEnumerable<List<ILogRecordFilter>> Conjunctions()
+        => _steps.SelectMany(static step => step.AnyOrderSubSteps ?? [step.Filters]);
+
+    /// <inheritdoc/>
+    private protected override IEnumerable<ILogRecordFilter> ChainFilters => Conjunctions().SelectMany(static filters => filters);
 
     private static bool MatchSimpleStep(SequenceStep step, IReadOnlyList<FakeLogRecord> snapshot, ref int recordIndex)
     {
@@ -384,7 +412,7 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
             .Append(CultureInfo.InvariantCulture, $"Captured records ({snapshot.Count} total):")
             .AppendLine();
 
-        AppendCapturedRecords(sb, snapshot);
+        AppendChainRecords(sb, snapshot);
         return sb.ToString();
     }
 

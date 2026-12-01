@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LogAssertions;
@@ -223,9 +224,55 @@ internal sealed class FakeLogCollectorWaitTests
         var exception = await Assert.That(async () => await collector.WaitForLogsAsync(Ready, 2, cts.Token))
             .Throws<OperationCanceledException>();
 
-        await Assert.That(exception!.Message).IsEqualTo(
-            "Waiting for 2 log record(s) where Message contains \"ready\" (Ordinal): 1 matched among the 2 record(s) collected before the wait was canceled.");
+        await Assert.That(exception!.Message).IsEqualTo(Lines(
+            "Waiting for 2 log record(s) where Message contains \"ready\" (Ordinal): 1 matched among the 2 record(s) collected before the wait was canceled.",
+            "",
+            "Captured records (2 total):",
+            "  [info] Test: ready 1",
+            "  [info] Test: noise"));
         await Assert.That(exception.CancellationToken).IsEqualTo(cts.Token);
+    }
+
+    /// <summary>A caller that writes its own failure (WillLog) gets the first line only: no listing is built.</summary>
+    [Test]
+    public async Task WaitForMatchesAsync_WithoutListing_KeepsTheFirstLine(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var collector = new FakeLogCollector();
+        Write(new FakeLogger(collector, "Test"), "noise");
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        var exception = await Assert.That(async () => await FakeLogCollectorWaitExtensions.WaitForMatchesAsync(
+                collector, Ready, 1, listRecordsOnCancellation: false, cts.Token))
+            .Throws<OperationCanceledException>();
+
+        await Assert.That(exception!.Message).IsEqualTo(
+            "Waiting for 1 log record(s) where Message contains \"ready\" (Ordinal): 0 matched among the 1 record(s) collected before the wait was canceled.");
+    }
+
+    /// <summary>A canceled wait lists the last 50 records the collector holds, after a line that counts the earlier
+    /// ones, as an assertion failure does.</summary>
+    [Test]
+    public async Task WaitForLogsAsync_Canceled_ListsTheLast50Records(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var collector = new FakeLogCollector();
+        var logger = new FakeLogger(collector, "Test");
+        for (var i = 1; i <= 52; i++)
+            Write(logger, "noise " + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        var exception = await Assert.That(async () => await collector.WaitForLogAsync(Ready, cts.Token))
+            .Throws<OperationCanceledException>();
+
+        await Assert.That(exception!.Message).Contains(Lines(
+            "Captured records (52 total):",
+            "  (2 earlier record(s) not shown)",
+            "  [info] Test: noise 3"), StringComparison.Ordinal);
+        await Assert.That(exception.Message).EndsWith(Lines("  [info] Test: noise 52"), StringComparison.Ordinal);
+        await Assert.That(exception.Message).DoesNotContain("noise 2" + Environment.NewLine, StringComparison.Ordinal);
     }
 
     /// <summary>A canceled wait names its filter on one line, also when a substring of the filter holds a line break.</summary>
@@ -241,8 +288,11 @@ internal sealed class FakeLogCollectorWaitTests
                 LogFilter.Containing("ready\r\nnow", StringComparison.Ordinal), 1, cts.Token))
             .Throws<OperationCanceledException>();
 
-        await Assert.That(exception!.Message).IsEqualTo(
-            "Waiting for 1 log record(s) where Message contains \"ready now\" (Ordinal): 0 matched among the 0 record(s) collected before the wait was canceled.");
+        await Assert.That(exception!.Message).IsEqualTo(Lines(
+            "Waiting for 1 log record(s) where Message contains \"ready now\" (Ordinal): 0 matched among the 0 record(s) collected before the wait was canceled.",
+            "",
+            "Captured records (0 total):",
+            "  (no records)"));
     }
 
     /// <summary>A count far beyond any real test allocates nothing up front: the wait starts and ends on its
@@ -397,6 +447,9 @@ internal sealed class FakeLogCollectorWaitTests
     /// <summary>Starts a wait as a task the test can inspect before awaiting it.</summary>
     private static Task<FakeLogRecord> StartWait(FakeLogCollector collector, ILogRecordFilter filter, CancellationToken cancellationToken)
         => collector.WaitForLogAsync(filter, cancellationToken);
+
+    /// <summary>Joins lines as the rendering writes them: each ended by <see cref="Environment.NewLine"/>.</summary>
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(static line => line + Environment.NewLine));
 
     /// <summary>Writes one record through <see cref="ILogger.Log{TState}"/> directly.</summary>
     private static void Write(ILogger logger, string message, LogLevel level = LogLevel.Information)

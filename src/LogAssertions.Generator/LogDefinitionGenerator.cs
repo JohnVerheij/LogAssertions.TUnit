@@ -57,6 +57,7 @@ public sealed class LogDefinitionGenerator : IIncrementalGenerator
         "LOGA001" => GeneratorDiagnostics.NoVisibleMethods,
         "LOGA002" => GeneratorDiagnostics.DuplicateMethodName,
         "LOGA003" => GeneratorDiagnostics.DuplicateClassName,
+        "LOGA005" => GeneratorDiagnostics.AllListTaken,
         _ => GeneratorDiagnostics.NameTaken,
     };
 }

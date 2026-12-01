@@ -79,6 +79,7 @@ namespace LogAssertions.TUnit
         public TSelf Containing(string substring, System.StringComparison comparison) { }
         public TSelf ContainingAll(System.StringComparison comparison, params string[] substrings) { }
         public TSelf ContainingAny(System.StringComparison comparison, params string[] substrings) { }
+        public TSelf ContainingAnywhere(string substring, System.StringComparison comparison) { }
         protected int CountMatches(System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.Logging.Testing.FakeLogRecord> snapshot) { }
         public TSelf ExcludingCategory(string category) { }
         public TSelf ExcludingLevel(Microsoft.Extensions.Logging.LogLevel level) { }

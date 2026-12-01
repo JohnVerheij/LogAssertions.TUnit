@@ -10,8 +10,11 @@ namespace LogAssertions;
 /// </summary>
 internal sealed class OrFilter(IReadOnlyList<ILogRecordFilter> children) : ILogRecordFilter
 {
+    /// <summary>The child filters.</summary>
+    internal IReadOnlyList<ILogRecordFilter> Children { get; } = children;
+
     /// <inheritdoc/>
-    public bool Matches(FakeLogRecord record) => children.Any(c => c.Matches(record));
+    public bool Matches(FakeLogRecord record) => Children.Any(c => c.Matches(record));
 
     /// <inheritdoc/>
     public string Description { get; } = children.Count is 0

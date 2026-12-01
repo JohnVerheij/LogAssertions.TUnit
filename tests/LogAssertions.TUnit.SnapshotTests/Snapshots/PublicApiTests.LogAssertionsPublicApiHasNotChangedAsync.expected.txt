@@ -74,6 +74,7 @@ namespace LogAssertions
         public static LogAssertions.LogDefinition Capture(System.Action<Microsoft.Extensions.Logging.ILogger> invocation) { }
         public static LogAssertions.LogDefinition Create(Microsoft.Extensions.Logging.EventId id, Microsoft.Extensions.Logging.LogLevel? level, string? template) { }
         public static LogAssertions.LogDefinition Create(Microsoft.Extensions.Logging.EventId id, Microsoft.Extensions.Logging.LogLevel? level, string? template, System.Collections.Generic.IEnumerable<string> placeholderNames) { }
+        public static LogAssertions.LogDefinition Create(Microsoft.Extensions.Logging.EventId id, Microsoft.Extensions.Logging.LogLevel? level, string? template, System.Collections.Generic.IEnumerable<string> placeholderNames, bool recordsShareKeys) { }
     }
     public static class LogFilter
     {
@@ -86,6 +87,7 @@ namespace LogAssertions
         public static LogAssertions.ILogRecordFilter Containing(string substring, System.StringComparison comparison) { }
         public static LogAssertions.ILogRecordFilter ContainingAll(System.StringComparison comparison, params string[] substrings) { }
         public static LogAssertions.ILogRecordFilter ContainingAny(System.StringComparison comparison, params string[] substrings) { }
+        public static LogAssertions.ILogRecordFilter ContainingAnywhere(string substring, System.StringComparison comparison) { }
         public static LogAssertions.ILogRecordFilter Matching(LogAssertions.LogDefinition definition) { }
         public static LogAssertions.ILogRecordFilter Matching(System.Text.RegularExpressions.Regex pattern) { }
         public static LogAssertions.ILogRecordFilter MatchingAny(LogAssertions.LogDefinition definition, params LogAssertions.LogDefinition[] moreDefinitions) { }

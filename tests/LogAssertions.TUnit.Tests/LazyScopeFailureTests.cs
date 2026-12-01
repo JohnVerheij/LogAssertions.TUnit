@@ -1,0 +1,98 @@
+using System;
+using System.Collections;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
+using TUnit.Assertions.Exceptions;
+
+namespace LogAssertions.TUnit.Tests;
+
+/// <summary>
+/// Pins that a failing assertion keeps its own failure whatever its records' scopes hold (v0.18.0): a scope that throws
+/// when enumerated is not enumerated, a large array writes 20 items per record, so 50 records with a million-element
+/// array give a short message, and a long text writes its first 2,000 characters.
+/// </summary>
+[Category("Smoke")]
+[Timeout(30_000)]
+internal sealed class LazyScopeFailureTests
+{
+    /// <summary>A large array in the scope of every record.</summary>
+    private static readonly int[] Large = new int[1_000_000];
+
+    /// <summary>Runs <paramref name="run"/> and returns the <see cref="AssertionException"/> it threw, or
+    /// <see langword="null"/>.</summary>
+    /// <param name="run">The assertion.</param>
+    /// <returns>The exception, or <see langword="null"/>.</returns>
+    private static async Task<AssertionException?> CatchAsync(Func<Task> run)
+    {
+        try
+        {
+            await run();
+            return null;
+        }
+        catch (AssertionException exception)
+        {
+            return exception;
+        }
+    }
+
+    /// <summary>A scope whose enumeration throws leaves the assertion's failure as it is.</summary>
+    [Test]
+    public async Task ThrowingScope_KeepsTheAssertionFailure(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Db");
+        using (logger.BeginScope(new Throwing()))
+            DirectLog.Write(logger, "query ran");
+
+        var exception = await CatchAsync(async () => await Assert.That(collector).HasLogged().ContainingAnywhere("absent", StringComparison.Ordinal));
+
+        await Assert.That(exception!.Message).Contains("0 record(s) matched", StringComparison.Ordinal);
+        await Assert.That(exception.Message).Contains("[info] Db: query ran", StringComparison.Ordinal);
+    }
+
+    /// <summary>Fifty records with a million-element array in their scope give a failure message of a few kilobytes.</summary>
+    [Test]
+    public async Task LargeArrayScope_KeepsTheMessageShort(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Batch");
+        using (logger.BeginScope(Large))
+        {
+            for (var i = 0; i < 50; i++)
+                DirectLog.Write(logger, "item");
+        }
+
+        var exception = await CatchAsync(async () => await Assert.That(collector).HasLogged().Containing("absent", StringComparison.Ordinal));
+
+        await Assert.That(exception!.Message).Contains("... (999980 more)]", StringComparison.Ordinal);
+        await Assert.That(exception.Message.Length).IsLessThan(20_000);
+    }
+
+    /// <summary>A five-million-character text in a scope gives a failure message of a few kilobytes, with the marker of
+    /// the characters left out.</summary>
+    [Test]
+    public async Task HugeScopeText_KeepsTheMessageShort(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Payload");
+        using (logger.BeginScope(new string('x', 5_000_000)))
+            DirectLog.Write(logger, "stored");
+
+        var exception = await CatchAsync(async () => await Assert.That(collector).HasLogged().Containing("absent", StringComparison.Ordinal));
+
+        await Assert.That(exception!.Message).Contains("... (4998000 more characters)", StringComparison.Ordinal);
+        await Assert.That(exception.Message.Length).IsLessThan(10_000);
+    }
+
+    /// <summary>A sequence whose enumeration throws, as a disposed query does.</summary>
+    private sealed class Throwing : IEnumerable
+    {
+        /// <inheritdoc/>
+        public IEnumerator GetEnumerator() => throw new ObjectDisposedException("query");
+    }
+}

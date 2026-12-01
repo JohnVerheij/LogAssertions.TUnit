@@ -28,6 +28,14 @@ public static class FakeLoggingBuilderExtensions
     /// below the level the builder actually filters at would let the vacuity guard miss a genuinely vacuous
     /// absence and pass when it should fail. Pass a higher <paramref name="minimumLevel"/> to capture less.
     /// <para>
+    /// Call order: a <c>SetMinimumLevel</c> on the builder before this call is overridden, so
+    /// <c>SetMinimumLevel(LogLevel.Debug).AddFakeLogging(collector)</c> captures at <see cref="LogLevel.Trace"/>; pass
+    /// the level as <paramref name="minimumLevel"/> instead. A <c>SetMinimumLevel</c> after this call changes what the
+    /// builder passes on, while the capture floor stays at <paramref name="minimumLevel"/>: a higher level leaves out
+    /// records the floor says were captured, so an absence check at those levels passes without the guard naming it,
+    /// and a lower one captures records below the floor, which the guard then calls never captured.
+    /// </para>
+    /// <para>
     /// Clock: each record's <see cref="FakeLogRecord.Timestamp"/> comes from <paramref name="collector"/>'s own clock
     /// (<c>FakeLogCollectorOptions.TimeProvider</c>; for a fake clock, create the collector with
     /// <c>FakeLogCollector.Create(new FakeLogCollectorOptions { TimeProvider = clock })</c>).
@@ -57,7 +65,8 @@ public static class FakeLoggingBuilderExtensions
     /// <summary>
     /// Adds a <see cref="FakeLoggerProvider"/> backed by <paramref name="collector"/> for assertions, plus the built-in
     /// tee that mirrors each record into the test report. Sets the builder's minimum level and registers the capture
-    /// floor exactly as <see cref="AddFakeLogging"/> does.
+    /// floor exactly as <see cref="AddFakeLogging"/> does, so a <c>SetMinimumLevel</c> before it is overridden and one
+    /// after it leaves the capture floor at <paramref name="minimumLevel"/> (see the remarks there).
     /// </summary>
     /// <remarks>
     /// <para>

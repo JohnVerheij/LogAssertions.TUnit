@@ -31,6 +31,33 @@ internal sealed class FakeLoggingBuilderExtensionsTests
         await Assert.That(exception!.Message).Contains("capture floor is Information");
     }
 
+    /// <summary>The documented call order (v0.18.0 docs): a <c>SetMinimumLevel</c> before the helper is overridden; one
+    /// after it changes what is captured while the capture floor stays at the helper's argument, so a lower level
+    /// captures records the floor guard calls never captured, and a higher one leaves records out without the guard
+    /// naming it.</summary>
+    [Test]
+    public async Task SetMinimumLevel_BeforeIsOverridden_AfterLeavesTheFloor(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var before = new FakeLogCollector();
+        var lower = new FakeLogCollector();
+        var higher = new FakeLogCollector();
+        using (var factory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Debug).AddFakeLogging(before)))
+            DirectLog.Write(factory.CreateLogger("Before"), "trace record", LogLevel.Trace);
+        using (var factory = LoggerFactory.Create(b => b.AddFakeLogging(lower, LogLevel.Information).SetMinimumLevel(LogLevel.Debug)))
+            DirectLog.Write(factory.CreateLogger("Lower"), "debug record", LogLevel.Debug);
+        using (var factory = LoggerFactory.Create(b => b.AddFakeLogging(higher).SetMinimumLevel(LogLevel.Warning)))
+            DirectLog.Write(factory.CreateLogger("Higher"), "information record", LogLevel.Information);
+
+        await Assert.That(before).HasLogged().AtLevel(LogLevel.Trace).Once();
+        await Assert.That(lower.Count).IsEqualTo(1);
+        var exception = await Assert.That(async () => await Assert.That(lower).HasNotLogged().AtLevel(LogLevel.Debug).Containing("other", StringComparison.Ordinal))
+            .Throws<AssertionException>();
+        await Assert.That(exception!.Message).Contains("capture floor is Information", StringComparison.Ordinal);
+        await Assert.That(higher.Count).IsEqualTo(0);
+        await Assert.That(higher).HasNotLogged().AtLevel(LogLevel.Information);
+    }
+
     /// <summary>Another provider is chained on the builder (the documented replacement of the removed
     /// <c>teeProvider</c> parameter): it receives the record, and so do the capture and the built-in tee.</summary>
     [Test]

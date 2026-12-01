@@ -60,12 +60,14 @@ public sealed class LogDefinition
     /// <param name="level">The level, or <see langword="null"/> when the logging method takes it as a parameter.</param>
     /// <param name="template">The message template, or <see langword="null"/> when the call carries none.</param>
     /// <param name="placeholderNames">The placeholder names.</param>
-    private LogDefinition(EventId id, LogLevel? level, string? template, string[] placeholderNames)
+    /// <param name="recordsShareKeys">Whether every record of the definition carries the same keys.</param>
+    private LogDefinition(EventId id, LogLevel? level, string? template, string[] placeholderNames, bool recordsShareKeys)
     {
         Id = id;
         Level = level;
         Template = template;
         _placeholderNames = placeholderNames;
+        RecordsShareKeys = recordsShareKeys;
     }
 
     /// <summary>The event ID: numeric ID plus event name. For a <c>[LoggerMessage]</c> definition the name is the
@@ -91,6 +93,12 @@ public sealed class LogDefinition
     /// appearance.</summary>
     public IReadOnlyList<string> PlaceholderNames => _placeholderNames;
 
+    /// <summary>Whether every record of this definition carries the same keys, so that a key none of its records in a
+    /// collector carries is not carried by any: false for a definition generated from, or captured from, a method that
+    /// Microsoft.Extensions.Telemetry's logging generator compiled (it can log a parameter as properties that vary per
+    /// record), and for one created with <c>recordsShareKeys: false</c>; true for every other definition.</summary>
+    internal bool RecordsShareKeys { get; }
+
     /// <summary>
     /// Creates a definition from its parts, for a record whose logging code a test cannot call. The placeholder names are
     /// read from <paramref name="template"/>; the generated definitions (<see cref="GenerateLogDefinitionsAttribute"/>)
@@ -101,11 +109,13 @@ public sealed class LogDefinition
     /// <param name="template">The message template the records carry, or <see langword="null"/> for none.</param>
     /// <returns>The definition.</returns>
     public static LogDefinition Create(EventId id, LogLevel? level, string? template)
-        => new(id, level, NoneIfEmpty(template), MessageTemplate.PlaceholderNames(template));
+        => new(id, level, NoneIfEmpty(template), MessageTemplate.PlaceholderNames(template), recordsShareKeys: true);
 
     /// <summary>
     /// Creates a definition from its parts, with the placeholder names its records carry. The generated definitions
-    /// use it, since a <c>[LoggerMessage]</c> record also carries the parameters its template does not use.
+    /// use it, since a <c>[LoggerMessage]</c> record also carries the parameters its template does not use. Every record of
+    /// the definition is taken to carry the same keys; for records whose keys vary, use the overload that takes
+    /// <c>recordsShareKeys</c>.
     /// </summary>
     /// <param name="id">The event ID (numeric ID plus name) the records carry.</param>
     /// <param name="level">The level the records carry, or <see langword="null"/> when it varies per call.</param>
@@ -116,13 +126,37 @@ public sealed class LogDefinition
     /// <exception cref="ArgumentNullException"><paramref name="placeholderNames"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="placeholderNames"/> contains a <see langword="null"/>.</exception>
     public static LogDefinition Create(EventId id, LogLevel? level, string? template, IEnumerable<string> placeholderNames)
+        => Create(id, level, template, placeholderNames, recordsShareKeys: true);
+
+    /// <summary>
+    /// Creates a definition from its parts, with the placeholder names its records carry and whether every record of the
+    /// definition carries the same keys. The generated definitions use it for a product compiled by the logging generator
+    /// of Microsoft.Extensions.Telemetry, whose records of one method can carry different keys.
+    /// </summary>
+    /// <param name="id">The event ID (numeric ID plus name) the records carry.</param>
+    /// <param name="level">The level the records carry, or <see langword="null"/> when it varies per call.</param>
+    /// <param name="template">The message template the records carry, or <see langword="null"/> for none.</param>
+    /// <param name="placeholderNames">The names of the placeholder values the records carry, in order. Must be non-null
+    /// and contain no <see langword="null"/>.</param>
+    /// <param name="recordsShareKeys"><see langword="true"/> when every record of the definition carries the same keys.
+    /// Then a LogAssertions.TUnit chain that matches the definition and checks a property fails when the collector holds
+    /// records of the definition and none of them carries the property's key. <see langword="false"/> when the keys can
+    /// vary per record (Microsoft.Extensions.Telemetry's logging generator can leave out a <c>[LogProperties]</c> property
+    /// that is <see langword="null"/>, and an enricher can add a key to some records only): then that check is not made.
+    /// The check runs on a LogAssertions.TUnit assertion chain only, not in <c>CountMatching</c>, <c>Filter</c>, or
+    /// <c>WaitForLogAsync</c>.</param>
+    /// <returns>The definition.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="placeholderNames"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="placeholderNames"/> contains a <see langword="null"/>.</exception>
+    public static LogDefinition Create(
+        EventId id, LogLevel? level, string? template, IEnumerable<string> placeholderNames, bool recordsShareKeys)
     {
         ArgumentNullException.ThrowIfNull(placeholderNames);
         string[] names = [.. placeholderNames];
         if (Array.Exists(names, static name => name is null))
             throw new ArgumentException("The placeholder names must not contain null.", nameof(placeholderNames));
 
-        return new(id, level, NoneIfEmpty(template), names);
+        return new(id, level, NoneIfEmpty(template), names, recordsShareKeys);
     }
 
     /// <summary>
@@ -141,8 +175,9 @@ public sealed class LogDefinition
     /// <summary>Creates the identity of a captured record.</summary>
     /// <param name="record">The captured record.</param>
     /// <param name="properties">The record's placeholder key/value pairs, <c>{OriginalFormat}</c> excluded.</param>
+    /// <param name="recordsShareKeys">Whether every record of the definition carries the same keys.</param>
     /// <returns>The identity.</returns>
-    internal static LogDefinition FromRecord(FakeLogRecord record, KeyValuePair<string, string?>[] properties)
+    internal static LogDefinition FromRecord(FakeLogRecord record, KeyValuePair<string, string?>[] properties, bool recordsShareKeys)
     {
         var names = new string[properties.Length];
         for (var i = 0; i < properties.Length; i++)
@@ -150,7 +185,7 @@ public sealed class LogDefinition
             names[i] = properties[i].Key;
         }
 
-        return new(record.Id, record.Level, TemplateOf(record), names);
+        return new(record.Id, record.Level, TemplateOf(record), names, recordsShareKeys);
     }
 
     /// <summary>Returns the template a record carries, or <see langword="null"/> for none or an empty one.</summary>

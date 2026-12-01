@@ -39,6 +39,16 @@ internal static class GeneratorDiagnostics
         isEnabledByDefault: true,
         description: "A generated class is named after its type with LogDefinitions appended, and its fields after the methods. A type or namespace that already has the class's full name, a type named like one of the namespaces the class is declared in, or a method named like the class, would not compile.");
 
+    /// <summary>A <c>[LoggerMessage]</c> method is named like the <c>All</c> list of its generated class.</summary>
+    internal static readonly DiagnosticDescriptor AllListTaken = new(
+        id: "LOGA005",
+        title: "A [LoggerMessage] method is named All",
+        messageFormat: "Type '{0}' has a [LoggerMessage] method named 'All', so its generated class '{1}' has no All list",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        description: "A generated class lists its definitions in a field named All. A [LoggerMessage] method named All takes that name for its own definition, so the class gets no list. Rename the method to get it.");
+
     /// <summary>Two types would generate the same class.</summary>
     internal static readonly DiagnosticDescriptor DuplicateClassName = new(
         id: "LOGA003",

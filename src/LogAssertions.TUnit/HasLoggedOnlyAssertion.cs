@@ -123,9 +123,10 @@ public sealed class HasLoggedOnlyAssertion : Assertion<FakeLogCollector>
 
         return AssertionResult.Failed(string.Format(
             CultureInfo.InvariantCulture,
-            "this gate inspects records at level {0} or above, but the collector's capture floor is {1}, "
+            "this gate inspects records at level {0} or above, while the collector's capture floor is {1}, "
             + "so records between {0} and {1} were never captured and the gate would pass vacuously. "
-            + "Lower the floor (LogCollectorBuilder.Create with a lower minimumLevel) or raise the gate's floor to {1}.",
+            + "Lower the capture floor (the minimum level passed to LogCollectorBuilder.Create, CreateTeed, AddFakeLogging "
+            + "or AddTeedFakeLogging) or raise the gate's floor to {1}.",
             _floor,
             captureFloor));
     }

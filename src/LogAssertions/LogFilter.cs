@@ -103,6 +103,40 @@ public static class LogFilter
         return new PredicateFilter(r => snapshot.Any(s => r.Message.Contains(s, comparison)), description);
     }
 
+    /// <summary>
+    /// Records that carry <paramref name="substring"/> anywhere: in the formatted message, in a structured property value,
+    /// in a scope, or in the message of an exception. <see cref="Containing"/> searches the formatted message only, so a
+    /// value logged as a property the template does not use, a scope value, or the message of an inner exception
+    /// escapes it. The main use is a check that a secret was never logged:
+    /// <c>HasNotLogged().ContainingAnywhere(secret, StringComparison.Ordinal)</c>.
+    /// </summary>
+    /// <param name="substring">The substring to look for. Must be non-null.</param>
+    /// <param name="comparison">The string comparison.</param>
+    /// <returns>A filter accepting records that carry the substring anywhere.</returns>
+    /// <remarks>
+    /// The search covers the formatted message; every structured property value except the message template
+    /// (<c>{OriginalFormat}</c>); every scope; and the message of the record's exception and of every exception it wraps
+    /// (<see cref="Exception.InnerException"/>, and each of <see cref="AggregateException.InnerExceptions"/>). A scope and
+    /// each value in it are read the same way: a text as it is; a key/value shape (<c>KeyValuePair&lt;string,
+    /// object?&gt;</c> or <c>KeyValuePair&lt;string, string?&gt;</c> pairs, or any other dictionary) by its values, the
+    /// template of a scope created from a message template excluded; a tuple by its items; any other collection by its
+    /// items; and each, collection or not, also by its own <c>ToString()</c> with the invariant culture unless that is only
+    /// its type name (a tuple's own text excepted). Collections are read three levels deep, a collection that contains
+    /// itself once per path. Only materialized collections are enumerated (a non-generic <see cref="System.Collections.ICollection"/>,
+    /// an <c>IReadOnlyCollection&lt;object?&gt;</c>, a tuple, a key/value collection); any other enumerable (a lazy query,
+    /// a generator, a one-shot or consuming sequence) is read by its own text, and a collection whose enumeration throws
+    /// <see cref="InvalidOperationException"/> (changed while it is read) by its text too. A scope is read when the filter
+    /// runs, as the collector holds it by reference. Keys, the category, and the event name are not searched; only an item of another shape, or a
+    /// scope without pairs, read by its own text can bring a name into the search. A LogAssertions.TUnit failure names,
+    /// under each listed record, where the substring was found, and its scope lines show each scope as it is read.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="substring"/> is <see langword="null"/>.</exception>
+    public static ILogRecordFilter ContainingAnywhere(string substring, StringComparison comparison)
+    {
+        ArgumentNullException.ThrowIfNull(substring);
+        return new AnywhereFilter(substring, comparison);
+    }
+
     /// <summary>Records whose formatted message matches <paramref name="pattern"/>.</summary>
     /// <param name="pattern">The regular expression. Must be non-null.</param>
     /// <returns>A filter accepting records whose message matches the regex.</returns>
@@ -126,8 +160,7 @@ public static class LogFilter
     public static ILogRecordFilter Matching(LogDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        return new PredicateFilter(definition.MatchesIdentity,
-            "Definition " + definition.ToString());
+        return new DefinitionFilter(definition);
     }
 
     /// <summary>
@@ -173,8 +206,7 @@ public static class LogFilter
     public static ILogRecordFilter MatchingCall(LogCall capturedCall)
     {
         ArgumentNullException.ThrowIfNull(capturedCall);
-        return new PredicateFilter(capturedCall.MatchesCall,
-            "Call " + capturedCall.ToString() + " with supplied argument values");
+        return new CallFilter(capturedCall);
     }
 
     /// <summary>Records whose formatted message satisfies <paramref name="predicate"/>.</summary>
@@ -286,9 +318,10 @@ public static class LogFilter
     public static ILogRecordFilter WithProperty(string key, string? value)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return new PredicateFilter(
+        return new PropertyFilter(
+            key,
             r => string.Equals(RecordState.Value(r, key), value, StringComparison.Ordinal),
-            key + " = \"" + value + "\"");
+            value is null ? key + " = null" : key + " = \"" + value + "\"");
     }
 
     /// <summary>Records whose structured-state value at <paramref name="key"/> satisfies <paramref name="predicate"/>.</summary>
@@ -300,30 +333,41 @@ public static class LogFilter
     {
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(predicate);
-        return new PredicateFilter(
+        return new PropertyFilter(
+            key,
             r => predicate(RecordState.Value(r, key)),
             key + " matches predicate");
     }
 
     /// <summary>
-    /// Records whose structured-state value at <paramref name="key"/> parses to a <typeparamref name="T"/>
-    /// equal to <paramref name="value"/> (compared via <see cref="EqualityComparer{T}.Default"/>).
+    /// Records whose structured-state value at <paramref name="key"/> equals <paramref name="value"/> as the record
+    /// stores it: its text is the text the record stores for <paramref name="value"/>, or parses back to a
+    /// <typeparamref name="T"/> equal (via <see cref="EqualityComparer{T}.Default"/>) to <paramref name="value"/> or to
+    /// <paramref name="value"/> read back from that text.
     /// </summary>
     /// <typeparam name="T">The parsable value type. Must implement <see cref="IParsable{TSelf}"/>.</typeparam>
     /// <param name="key">The structured-state key. Must be non-null.</param>
     /// <param name="value">The expected typed value.</param>
-    /// <returns>A filter accepting records whose structured-state value parses to <paramref name="value"/>.</returns>
-    /// <remarks>FakeLogRecord stores structured-state values as their formatted strings, so the stored
-    /// string is parsed back to <typeparamref name="T"/> via <see cref="IParsable{TSelf}.TryParse(string, IFormatProvider, out TSelf)"/>
-    /// using <see cref="CultureInfo.InvariantCulture"/>. A value that is absent or does not parse never matches.
-    /// The <see cref="IParsable{TSelf}"/> constraint keeps the round-trip AOT-safe (no reflection).</remarks>
+    /// <returns>A filter accepting records whose structured-state value equals <paramref name="value"/> as logged.</returns>
+    /// <remarks>FakeLogRecord stores structured-state values as text, written with the invariant culture and no format,
+    /// so a value matches at the precision the record keeps: the text of a <see cref="DateTimeOffset"/> or
+    /// <see cref="DateTime"/> has no fraction of a second (and that of a <see cref="DateTime"/> no kind), and the text of
+    /// a <see cref="TimeOnly"/> no seconds. A value with milliseconds, such as one from <c>TimeProvider.GetUtcNow()</c>,
+    /// therefore matches a record logged in the same second, also in another offset (the same instant, compared at the
+    /// logged precision). A <see cref="DateTime"/> compares its clock reading, as the record keeps no kind. When the stored
+    /// text loses part of the expected value, the
+    /// failure shows it with the full value: <c>CanceledAt = 11/30/2026 14:05:06 +00:00 (logged form of
+    /// 2026-11-30T14:05:06.1230000+00:00)</c>. A value that is absent never matches. The <see cref="IParsable{TSelf}"/>
+    /// constraint keeps the round-trip AOT-safe (no reflection).</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is <see langword="null"/>.</exception>
     public static ILogRecordFilter WithProperty<T>(string key, T value) where T : IParsable<T>
     {
         ArgumentNullException.ThrowIfNull(key);
-        return new PredicateFilter(
-            r => TryParseStructuredState<T>(r, key, out var parsed) && EqualityComparer<T>.Default.Equals(parsed, value),
-            string.Format(CultureInfo.InvariantCulture, "{0} = {1}", key, value));
+        var matches = LoggedValue.Matcher(value);
+        return new PropertyFilter(
+            key,
+            r => matches(RecordState.Value(r, key)),
+            key + " = " + LoggedValue.Describe(value));
     }
 
     /// <summary>
@@ -336,13 +380,17 @@ public static class LogFilter
     /// <returns>A filter accepting records whose parsed structured-state value satisfies the predicate.</returns>
     /// <remarks>The stored string is parsed back to <typeparamref name="T"/> via
     /// <see cref="IParsable{TSelf}.TryParse(string, IFormatProvider, out TSelf)"/> using
-    /// <see cref="CultureInfo.InvariantCulture"/>; a value that is absent or does not parse never matches.</remarks>
+    /// <see cref="CultureInfo.InvariantCulture"/>; a value that is absent or does not parse never matches. The predicate
+    /// sees the value at the precision the record keeps: a <see cref="DateTimeOffset"/> or <see cref="DateTime"/> without
+    /// a fraction of a second, a <see cref="DateTime"/> of unspecified kind, a <see cref="TimeOnly"/> without
+    /// seconds.</remarks>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
     public static ILogRecordFilter WithProperty<T>(string key, Func<T, bool> predicate) where T : IParsable<T>
     {
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(predicate);
-        return new PredicateFilter(
+        return new PropertyFilter(
+            key,
             r => TryParseStructuredState<T>(r, key, out var parsed) && predicate(parsed),
             key + " matches predicate");
     }

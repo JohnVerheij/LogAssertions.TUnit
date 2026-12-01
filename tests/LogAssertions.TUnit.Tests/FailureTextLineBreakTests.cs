@@ -113,14 +113,14 @@ internal sealed class FailureTextLineBreakTests
             .WithExceptionMessage("x\ry", Ordinal).WithInnerExceptionMessage("i\nm", Ordinal)
             """, StringComparison.Ordinal);
         await Assert.That(one).Contains("""
-            .WithProperty("k\n1", "v\\1").WithProperty("p\nk", predicate).WithScopeProperty("s\n1", v\n2).WithProperty("none", "")
+            .WithProperty("k\n1", "v\\1").WithProperty("p\nk", predicate).WithScopeProperty("s\n1", v\n2).WithProperty("none", null)
             """, StringComparison.Ordinal);
         var two = second!.Message;
         await Assert.That(two).Contains("""
             .WithCategory("cat\negory").WithLoggerName("log\rger").ExcludingCategory("ex\ncl").WithEventName("ev\nent")
             """, StringComparison.Ordinal);
         await Assert.That(two).Contains("""
-            .Matching(Multi\nLine#9 \"tpl\r\nline\").MatchingCall(Multi\nLine#9 \"tpl\r\nline\").WithProperty("n\n", 7).WithScopeProperty("t\n", 8)
+            .Matching(Multi\nLine#9 "tpl\r\nline").MatchingCall(Multi\nLine#9 "tpl\r\nline").WithProperty("n\n", 7).WithScopeProperty("t\n", 8)
             """, StringComparison.Ordinal);
         await Assert.That(one).DoesNotContain("c\r\n\"q", StringComparison.Ordinal);
         await Assert.That(two).DoesNotContain("cat\negory", StringComparison.Ordinal);

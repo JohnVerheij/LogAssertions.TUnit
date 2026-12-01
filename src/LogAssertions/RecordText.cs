@@ -1,0 +1,215 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Microsoft.Extensions.Logging.Testing;
+
+namespace LogAssertions;
+
+/// <summary>
+/// Searches every text a record carries: its formatted message, its structured property values, its scopes, and the
+/// messages of its exceptions. The search behind <see cref="LogFilter.ContainingAnywhere"/>, which can also name where it
+/// found the substring. Scopes and values are read as <see cref="ValueShapes"/> reads them.
+/// </summary>
+internal sealed class RecordText
+{
+    /// <summary>The substring to look for.</summary>
+    private readonly string _substring;
+
+    /// <summary>The string comparison.</summary>
+    private readonly StringComparison _comparison;
+
+    /// <summary>Where the substring was found, or <see langword="null"/> when the search stops at the first hit.</summary>
+    private readonly List<string>? _locations;
+
+    /// <summary>The collections on the path being searched, so a collection that contains itself ends that path; the same
+    /// collection under another key is searched again.</summary>
+    private readonly HashSet<object> _path = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The number of hits so far.</summary>
+    private int _hits;
+
+    /// <summary>Initializes one search.</summary>
+    /// <param name="substring">The substring to look for.</param>
+    /// <param name="comparison">The string comparison.</param>
+    /// <param name="locations">Receives where the substring was found, or <see langword="null"/> to stop at the first
+    /// hit.</param>
+    private RecordText(string substring, StringComparison comparison, List<string>? locations)
+    {
+        _substring = substring;
+        _comparison = comparison;
+        _locations = locations;
+    }
+
+    /// <summary>Whether the search can stop: it found the substring and does not collect locations.</summary>
+    private bool Done => _hits > 0 && _locations is null;
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="substring"/> occurs anywhere in
+    /// <paramref name="record"/> (see <see cref="LogFilter.ContainingAnywhere"/> for what is searched).</summary>
+    /// <param name="record">The record.</param>
+    /// <param name="substring">The substring to look for.</param>
+    /// <param name="comparison">The string comparison.</param>
+    /// <returns><see langword="true"/> when the substring occurs anywhere in the record.</returns>
+    internal static bool Contains(FakeLogRecord record, string substring, StringComparison comparison)
+        => new RecordText(substring, comparison, locations: null).Search(record);
+
+    /// <summary>Returns where <paramref name="substring"/> occurs in <paramref name="record"/>: <c>message</c>,
+    /// <c>property Key</c>, <c>scope value Key</c>, <c>scope item</c>, <c>scope</c>, <c>exception Type</c>, or
+    /// <c>exception Type (inner, depth N)</c>, each once, in the order of the search.</summary>
+    /// <param name="record">The record.</param>
+    /// <param name="substring">The substring to look for.</param>
+    /// <param name="comparison">The string comparison.</param>
+    /// <returns>The locations; empty when the substring does not occur.</returns>
+    internal static IReadOnlyList<string> Locate(FakeLogRecord record, string substring, StringComparison comparison)
+    {
+        List<string> locations = [];
+        _ = new RecordText(substring, comparison, locations).Search(record);
+        return locations;
+    }
+
+    /// <summary>Searches the message, the properties, the scopes, and the exceptions of <paramref name="record"/>.</summary>
+    /// <param name="record">The record.</param>
+    /// <returns><see langword="true"/> when the substring was found.</returns>
+    private bool Search(FakeLogRecord record)
+    {
+        Check(record.Message, "message", name: null);
+        SearchProperties(record);
+        SearchScopes(record);
+        if (!Done && record.Exception is { } exception)
+            SearchException(exception, depth: 0);
+        return _hits > 0;
+    }
+
+    /// <summary>Searches each structured property value of <paramref name="record"/>, the template excluded.</summary>
+    /// <param name="record">The record.</param>
+    private void SearchProperties(FakeLogRecord record)
+    {
+        if (Done || RecordState.Pairs(record) is not { } pairs)
+            return;
+
+        foreach (var pair in pairs.Where(static pair => !string.Equals(pair.Key, LogAssertionRendering.OriginalFormatKey, StringComparison.Ordinal)))
+            Check(pair.Value, "property", pair.Key ?? "null");
+    }
+
+    /// <summary>Searches each scope of <paramref name="record"/>.</summary>
+    /// <param name="record">The record.</param>
+    private void SearchScopes(FakeLogRecord record)
+    {
+        foreach (var scope in record.Scopes)
+        {
+            if (Done)
+                return;
+
+            if (scope is not null)
+                SearchScope(scope);
+        }
+    }
+
+    /// <summary>Searches one scope: the values of a key/value scope or the items of any other collection, then, when they
+    /// hold no hit, the scope's own text.</summary>
+    /// <param name="scope">The scope.</param>
+    private void SearchScope(object scope)
+    {
+        var hitsBefore = _hits;
+        if (scope is not string)
+            SearchScopeContents(scope);
+
+        if (_hits == hitsBefore && ValueShapes.OwnText(scope) is { } text)
+            Check(text, "scope", name: null);
+    }
+
+    /// <summary>Searches the values of a key/value scope, or the items of any other collection or tuple scope.</summary>
+    /// <param name="scope">The scope, not a text.</param>
+    private void SearchScopeContents(object scope)
+    {
+        if (ValueShapes.Pairs(scope, scope: true) is { } pairs)
+        {
+            foreach (var pair in pairs.Taken.TakeWhile(_ => !Done))
+                SearchValue(pair.Value, "scope value", pair.Key, depth: 0);
+        }
+        else if (ValueShapes.Items(scope) is { } items && _path.Add(scope))
+        {
+            foreach (var item in items.Taken.TakeWhile(_ => !Done))
+                SearchValue(item, "scope item", name: null, depth: 1);
+            _path.Remove(scope);
+        }
+    }
+
+    /// <summary>Searches one value: a text as it is; the values of a key/value shape or the items of a collection (up to
+    /// <see cref="ValueShapes.MaxDepth"/> levels, a collection that contains itself once per path); and the value's own
+    /// invariant-culture text unless that is only its type name.</summary>
+    /// <param name="value">The value.</param>
+    /// <param name="kind">What the value is, for its location.</param>
+    /// <param name="name">The key of the value, or <see langword="null"/>.</param>
+    /// <param name="depth">How many collections the value is inside.</param>
+    private void SearchValue(object? value, string kind, string? name, int depth)
+    {
+        switch (value)
+        {
+            case null:
+                return;
+            case string text:
+                Check(text, kind, name);
+                return;
+        }
+
+        if (depth < ValueShapes.MaxDepth && Nested(value) is { } nested && _path.Add(value))
+        {
+            foreach (var item in nested.TakeWhile(_ => !Done))
+                SearchValue(item, kind, name, depth + 1);
+            _path.Remove(value);
+        }
+
+        if (ValueShapes.OwnText(value) is { } own)
+            Check(own, kind, name);
+    }
+
+    /// <summary>Searches the message of <paramref name="exception"/>, then the exceptions it wraps.</summary>
+    /// <param name="exception">The exception.</param>
+    /// <param name="depth">How many exceptions wrap it.</param>
+    private void SearchException(Exception exception, int depth)
+    {
+        var type = exception.GetType().Name;
+        Check(exception.Message, "exception", depth is 0 ? type : type + " (inner, depth " + depth.ToString(CultureInfo.InvariantCulture) + ")");
+        IEnumerable<Exception> wrapped = exception switch
+        {
+            AggregateException aggregate => aggregate.InnerExceptions,
+            { InnerException: { } inner } => [inner],
+            _ => [],
+        };
+
+        foreach (var inner in wrapped)
+        {
+            if (Done)
+                return;
+
+            SearchException(inner, depth + 1);
+        }
+    }
+
+    /// <summary>Counts a hit when <paramref name="text"/> contains the substring, and notes where.</summary>
+    /// <param name="text">The text, or <see langword="null"/>.</param>
+    /// <param name="kind">What the text is.</param>
+    /// <param name="name">The key or type that names it, or <see langword="null"/>.</param>
+    private void Check(string? text, string kind, string? name)
+    {
+        if (Done || text is null || !text.Contains(_substring, _comparison))
+            return;
+
+        _hits++;
+        if (_locations is null)
+            return;
+
+        var location = name is null ? kind : kind + " " + LogAssertionRendering.SingleLine(name);
+        if (!_locations.Contains(location, StringComparer.Ordinal))
+            _locations.Add(location);
+    }
+
+    /// <summary>Returns what a value holds: the values of a key/value shape, or the items of a collection or tuple;
+    /// <see langword="null"/> for anything else.</summary>
+    /// <param name="value">The value.</param>
+    /// <returns>The nested values, or <see langword="null"/>.</returns>
+    private static IEnumerable<object?>? Nested(object value)
+        => ValueShapes.Pairs(value)?.Taken.Select(static pair => pair.Value) ?? ValueShapes.Items(value)?.Taken;
+
+}

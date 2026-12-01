@@ -66,6 +66,7 @@ A TUnit-native fluent log-assertion DSL on top of `Microsoft.Extensions.Logging.
 - [Limitations and future work](#limitations-and-future-work)
 - [Family compatibility](#family-compatibility)
 - [Pair with](#pair-with)
+  - [Compared with TUnit.Mocks.Logging](#compared-with-tunitmockslogging)
 - [Background](#background)
 - [Contributing](#contributing)
 - [License](#license)
@@ -389,6 +390,21 @@ await Assert.That(collector).HasLogged().AtAnyLevel(LogLevel.Warning, LogLevel.E
 | `WithMessage(Func<string, bool> predicate)` | Predicate over the formatted message |
 | `WithMessageTemplate(string template)` | The pre-substitution template (e.g. `"Order {OrderId} processed"`) equals `template` exactly. Resolved from MEL's magic `{OriginalFormat}` structured-state entry |
 | `NotContaining(string, StringComparison)` | Inverse of `Containing`: convenience over `Not(LogFilter.Containing(...))` |
+| `ContainingAnywhere(string substring, StringComparison comparison)` *(v0.18.0+)* | The substring occurs anywhere in the record: the formatted message, a structured property value, a scope (its values, items, or text), or the message of the exception or of an exception it wraps. `Containing` searches the formatted message only |
+
+`ContainingAnywhere` is the check that a secret was never logged. A value logged as a property the template does not use, a scope value (a caller or request scope), or the message of an inner exception does not show in the formatted message, so `HasNotLogged().Containing(secret, ...)` passes while the secret is in the record:
+
+```csharp
+await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal);
+```
+
+It searches the formatted message; every structured property value except the template; and every scope and the record's exception chain, reading each value the same way: a text as it is; a key/value shape (pairs of `KeyValuePair<string, object?>` or `KeyValuePair<string, string?>`, such as a dictionary or a scope created from a message template, or any other dictionary, such as a `Dictionary<string, string[]>`) by its values; a tuple by its items; any other collection by its items (a `string[]`, say); and every value, collection or not, also by its own `ToString()` with the invariant culture, unless that is only its type name (a tuple's own text excepted, its items give it). Collections are read three levels deep, and a collection that contains itself once per path. Only materialized collections are enumerated: a non-generic `ICollection` (an array, a `List<T>`, any dictionary), an `IReadOnlyCollection<object?>` (a `HashSet<string>`, say), a tuple, and a collection of key/value pairs. Any other `IEnumerable` (a lazy LINQ query, a generator, an `IQueryable`, a one-shot or consuming sequence such as `BlockingCollection<T>.GetConsumingEnumerable()`) is read by its own text and never enumerated, and a collection whose enumeration throws `InvalidOperationException` (changed by another thread while it is read) is read by its text too, as is a value-typed set such as `HashSet<int>` (neither interface). A scope itself that is an `IEnumerable<KeyValuePair<string, object?>>`, the contract of a logging scope that providers and `WithScopeProperty` enumerate, is read as pairs also when it is not materialized. The collector holds a scope by reference, so it is read when the assertion runs: a list changed after the log call is read as it is then. Keys are not searched, nor are the category and the event name; only where an item of another shape (a `KeyValuePair<string, int>`, say) or a scope object without pairs is read by its own text can that text hold a name. The exception chain is the record's exception and every exception it wraps (`InnerException`, and each inner exception of an `AggregateException`), by their messages. A failure writes, under each listed record that holds the substring, where it was found, and the scope line shows each scope the way the search reads it (`t=[a, b]`, `Token=x`, `(a, 1234.5)`, at most 20 elements of a collection, then `... (N more)`), so a hit the record lines would not otherwise show (an inner exception, an unused property, a nested value) is visible:
+
+```text
+  [fail] Db: query failed
+    exception: InvalidOperationException: outer
+    found "hunter2" in: exception FormatException (inner, depth 1)
+```
 
 `WithMessageTemplate` is useful when you want to pin a specific call site without coupling to the substituted parameter values:
 
@@ -434,9 +450,9 @@ The `WithInnerException` filters walk only `Exception.InnerException` (one level
 | Filter | Behavior |
 |---|---|
 | `WithProperty(string key, string? value)` | Property's formatted string value equals `value` (ordinal) |
-| `WithProperty(string key, Func<string?, bool> predicate)` | Predicate over the formatted string value (use for ranges, regex, or null-checks) |
-| `WithProperty<T>(string key, T value)` *(v0.6.0+; `where T : IParsable<T>`)* | Parses the stored string back to `T` (invariant culture) and compares via `EqualityComparer<T>.Default`. An absent or non-parsable value never matches. |
-| `WithProperty<T>(string key, Func<T, bool> predicate)` *(v0.6.0+; `where T : IParsable<T>`)* | Parses the stored string back to `T` (invariant culture) and applies the predicate to the typed value. |
+| `WithProperty(string key, Func<string?, bool> predicate)` | Predicate over the formatted string value (use for ranges, regex, or null-checks; a null-check on a key that the records of a matched definition never carry fails, see [below](#structured-state-property-filters)) |
+| `WithProperty<T>(string key, T value)` *(v0.6.0+; `where T : IParsable<T>`)* | Matches when the stored text is the text the record stores for `value` (invariant culture, no format), or parses back (invariant culture) to a `T` equal, via `EqualityComparer<T>.Default`, to `value` or to `value` read back from that text *(v0.18.0+: as logged)*. A value therefore matches at the precision the record keeps: a `DateTimeOffset` without its fraction of a second, also in another offset (the same instant); a `DateTime` by its clock reading without its fraction of a second (the record keeps no kind); a `TimeOnly` without seconds; `TimeSpan`, `double`, `float`, `Half`, `decimal`, `DateOnly` and the integer types are exact. When the logged text loses part of the value, a failure shows both: `CanceledAt = 11/30/2026 14:05:06 +00:00 (logged form of 2026-11-30T14:05:06.1230000+00:00)`. An absent value never matches. A `Nullable<T>` argument does not compile (CS0313, `int?` is not `IParsable<int?>`): pass `.Value`, or `(string?)null` to match an absent or null value. |
+| `WithProperty<T>(string key, Func<T, bool> predicate)` *(v0.6.0+; `where T : IParsable<T>`)* | Parses the stored string back to `T` (invariant culture) and applies the predicate to the typed value. The predicate sees the value at the logged precision. |
 
 Note: `FakeLogRecord` exposes structured-state values as **strings** (the formatted form), so the `string?` predicate overload receives a `string?`. For a known parsable type, prefer the typed `WithProperty<T>` overloads (added in v0.6.0), which parse the stored string back to `T` for you using the invariant culture:
 
@@ -454,6 +470,14 @@ await Assert.That(collector).HasLogged()
         int.TryParse(v, CultureInfo.InvariantCulture, out var n) && n > 1000)
     .AtLeast(1);
 ```
+
+**A key the matched definitions' records do not carry fails (v0.18.0+).** When the chain also matches definitions (`Matching(definition)`, `MatchingAny(...)` or `MatchingCall(...)`), the collector holds records of them, and none of those records carries the `WithProperty` key, the check cannot test anything. It fails every record, or passes without testing anything: under `HasNotLogged()`, under a count that admits zero, or with an expected `null`, which also matches a record without the key. The assertion fails instead, whatever the order of the chain, and states what the records show:
+
+```text
+... but WithProperty key "OrderID" is carried by none of the 3 record(s) of the matched definition LogOrderShipped#1202 "Order {OrderId} shipped to {City}" (their keys: OrderId, City)
+```
+
+The check rests on the records alone. With no record of the definitions in the collector there is no check, and the chain counts as before; for `MatchingAny(...)`, every listed definition needs a record, as a definition without records says nothing about the keys its records would carry (the verbose and the terse form of one event, only one of them logged, keep their own keys). A key the records do carry is no typo, also one an enricher adds or the message template's own `{OriginalFormat}`. It is made only for a definition whose records share their keys: every definition except one generated from, or captured from, a method that the logging generator of Microsoft.Extensions.Telemetry compiled, which can leave out a `[LogProperties]` property that is `null`, so its records can carry different keys. The test project's own `[LoggerMessage]` methods are such methods: Microsoft.Extensions.Diagnostics.Testing, which this package depends on, brings in that generator. An enricher that adds a key to some records only can make the check fail for a key the records it holds happen to lack; create that definition with `recordsShareKeys: false` to leave it out: `LogDefinition.Create(d.Id, d.Level, d.Template, d.PlaceholderNames, recordsShareKeys: false)`. `WillLog` makes the check only when its wait ends without a match (a typo costs the timeout, and the failure names it), on the records held then, so an earlier record without the key does not end a wait that a later record would pass. Each step of a sequence, and each sub-step of `ThenAnyOrder`, is checked on its own. The check runs on a LogAssertions.TUnit chain; the core's `CountMatching`, `Filter` and `WaitForLogAsync` do not make it.
 
 ### Scope filters
 
@@ -609,7 +633,7 @@ await Assert.That(collector).HasNotLogged().Matching(OrderServiceLogDefinitions.
   Microsoft.Extensions.Logging.Abstractions before 11.0 a backslash escape in the message takes effect too. The level
   is the attribute's; for a method that takes its level as a parameter, `Level` is `null`.
 - The placeholder names are the ones the record carries, in its order, including the parameters the template does not
-  use; with Microsoft.Extensions.Telemetry a data-classified parameter is left out, as that generator logs it for
+  use (for which Microsoft's generator reports SYSLIB1015 in the product); with Microsoft.Extensions.Telemetry a data-classified parameter is left out, as that generator logs it for
   redaction. A logger, level or exception parameter that the template names is a value too (an exception not with
   Microsoft.Extensions.Telemetry). Two limits, where the generated names show the parameter's own name: with
   Microsoft.Extensions.Telemetry, a parameter marked `[TagName]` or `[TagProvider]` is logged under other names, and
@@ -617,7 +641,8 @@ await Assert.That(collector).HasNotLogged().Matching(OrderServiceLogDefinitions.
   its type, which the generator does not expand; with Microsoft.Extensions.Logging.Abstractions 8.0 and later, a
   parameter written with an `@` its name does not need (`@name`, unlike the keyword `@event`) can be logged under that
   `@` name, which a compiled assembly does not record. Matching is not affected; only `PlaceholderNames` and the
-  contract line are.
+  contract line are, and a generated definition of a Microsoft.Extensions.Telemetry product is not checked for its
+  `WithProperty` keys *(v0.18.0+)*.
 - The test project sees `public` and `protected` methods, and `internal` ones when the product names it in
   `[InternalsVisibleTo]`. A `private` method is not in the reference assembly a test project compiles against: make it
   `internal`. A test project that opts in its own assembly sees all of its own methods. When an assembly has no
@@ -630,6 +655,12 @@ await Assert.That(collector).HasNotLogged().Matching(OrderServiceLogDefinitions.
   `GenerateLogDefinitions` attribute, so a `#pragma warning disable` around it, `NoWarn`, or `.editorconfig` can
   silence them.
 - `LogContractRenderer.Render` takes generated definitions like captured ones.
+- Each generated class has an `All` list *(v0.18.0+)*: every definition of the class, in field order (by method name),
+  so `LogContractRenderer.Render(OrderServiceLogDefinitions.All)` is the [contract](#pin-the-log-contract) of the whole
+  type and a new method joins it without a test change. A method left out by `LOGA002` or `LOGA004` is not in it. A
+  method named `All` takes that name for its own definition, so its class has no list (info `LOGA005`, reported only for a
+  class the generator writes). It is an info, not a warning, so a build with warnings as errors does not break; silence it
+  as the warnings: `#pragma warning disable LOGA005` around the attribute, `NoWarn`, or `.editorconfig`.
 
 **Give each `[LoggerMessage]` method an explicit `EventId`.** Without one, Microsoft's generator derives the event ID
 from the method name (or the `EventName`), so renaming the method changes the ID that dashboards and log queries see.
@@ -1059,9 +1090,9 @@ On a failed count assertion (`HasLogged()`, `HasNotLogged()`, `WillLog()`) the `
 
 1. The expectation (terminator + filter summary)
 2. The actual match count
-3. A snapshot of the captured records, with **4-character level abbreviation** (matching the `Microsoft.Extensions.Logging` console formatter), category, message, structured properties, active scopes, and exception details. Each record's text stays on its own line: a line break inside a message, category, property, scope, or exception message is written as a space. Since v0.14.0 the snapshot shows the last 50 records, after one line `(N earlier record(s) not shown)` when there are more; a long run's collector can hold thousands, and the latest ones are the context of the failure. The explicit dumps (`DumpTo`, `DumpToTestOutput`, `DumpToTestOutputOnFailure`) write every record. When a `HasNotLogged()` match is older than those 50, the failure lists the matching records instead (`Matching records (N of M captured):`, capped the same way), so the offending record is always shown.
+3. A snapshot of the captured records, with **4-character level abbreviation** (matching the `Microsoft.Extensions.Logging` console formatter), category, message, structured properties, active scopes, and exception details. Each record's text stays on its own line: a line break inside a message, category, property, scope, or exception message is written as a space. A scope is written as `ContainingAnywhere` reads it *(v0.18.0+)*: key/value pairs as `Key=value`, a materialized collection as `[a, b]` with at most 20 elements and then `... (N more)` (`... (more)` for a scope of pairs that is not materialized, read no further), a nested dictionary as `{Key=value}`, a tuple as `(a, b)`, values in their invariant-culture text, and any other enumerable by its own text, never enumerated. One text (a message, a property value, a scope value or text, an exception message) is written up to 2,000 characters, then `... (N more characters)` *(v0.18.0+)*; the search reads it all. Since v0.14.0 the snapshot shows the last 50 records, after one line `(N earlier record(s) not shown)` when there are more; a long run's collector can hold thousands, and the latest ones are the context of the failure. The explicit dumps (`DumpTo`, `DumpToTestOutput`, `DumpToTestOutputOnFailure`) write every record. When a `HasNotLogged()` match is older than those 50, the failure lists the matching records instead (`Matching records (N of M captured):`, capped the same way), so the offending record is always shown.
 
-A sequence failure names the step that did not match instead of a count; a `HasLoggedOnly` failure lists the records that escaped the allowlist (capped the same way) and the allowlist; a capture-floor failure explains the floor instead of showing a snapshot.
+A count failure or an absence failure whose matching records are older than the last 50 lists the matching records themselves, capped the same way, after a line `Matching records (N of M captured):` *(count failures v0.18.0+)*, so a matching record is always visible. A sequence failure names the step that did not match instead of a count; a `HasLoggedOnly` failure lists the records that escaped the allowlist (capped the same way) and the allowlist; a capture-floor failure explains the floor instead of showing a snapshot.
 
 Example failure output (the shape is real; the records are illustrative):
 
@@ -1091,7 +1122,7 @@ at Assert.That(collector).HasLogged().AtLevel(Warning).Containing("timeout", Ord
 
 Level abbreviations: `trce`, `dbug`, `info`, `warn`, `fail`, `crit` (matching MEL's console formatter; `none` for `LogLevel.None`).
 
-This eliminates the historical pattern of adding temporary `Console.WriteLine` calls to debug failing log assertions: every dimension you can filter on is also rendered in the failure message.
+This eliminates the historical pattern of adding temporary `Console.WriteLine` calls to debug failing log assertions: every dimension you can filter on is also rendered in the failure message. A chain with `ContainingAnywhere` adds, under each listed record that holds the substring, a line that says where *(v0.18.0+)*: `found "hunter2" in: property Password, exception FormatException (inner, depth 1)`.
 
 ---
 
@@ -1101,6 +1132,14 @@ This eliminates the historical pattern of adding temporary `Console.WriteLine` c
 
 ```csharp
 await Assert.That(collector).HasNotLogged().AtLevelOrAbove(LogLevel.Error);
+```
+
+### Assert a secret was never logged
+
+`Containing` searches the formatted message, which leaves out a property the template does not use, a scope value, and the message of an inner exception. `ContainingAnywhere` (v0.18.0+) searches all of them ([details](#message-filters)):
+
+```csharp
+await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal);
 ```
 
 ### Wait for a log produced by background work
@@ -1124,7 +1163,7 @@ var record = await collector.WaitForLogAsync(
     cancellationToken);
 ```
 
-`WaitForLogAsync` takes any `ILogRecordFilter` (compose them with `LogFilter.All` / `Any` / `Not`) or a `Func<FakeLogRecord, bool>`, and `WaitForLogsAsync(filter, count, cancellationToken)` waits for several. Both waits are built on `FakeLogCollector.GetLogsAsync`, so they wake on each new record: no polling interval, no real-time delay, and no cost when the record is already there. Here the token is the only bound and is required; pass the test's token, or a linked source with a timeout. On cancellation the collector decides *(v0.14.1+)*: if it holds enough matching records (also ones captured just before the cancellation, or before the call with a token that was already canceled), the wait returns them; otherwise the `OperationCanceledException` says how many records the collector holds and how many of them match.
+`WaitForLogAsync` takes any `ILogRecordFilter` (compose them with `LogFilter.All` / `Any` / `Not`) or a `Func<FakeLogRecord, bool>`, and `WaitForLogsAsync(filter, count, cancellationToken)` waits for several. Both waits are built on `FakeLogCollector.GetLogsAsync`, so they wake on each new record: no polling interval, no real-time delay, and no cost when the record is already there. Here the token is the only bound and is required; pass the test's token, or a linked source with a timeout. On cancellation the collector decides *(v0.14.1+)*: if it holds enough matching records (also ones captured just before the cancellation, or before the call with a token that was already canceled), the wait returns them; otherwise the `OperationCanceledException` says how many records the collector holds and how many of them match, and lists the collected records *(v0.18.0+)*: the last 50, after a line that counts the earlier ones, as a failed assertion does.
 
 A wait proves that a record arrived; it cannot prove that one did not. For "has not logged", let the work finish first (await its completion, or wait for the log that marks the end of the step) and then assert `HasNotLogged()`.
 
@@ -1274,6 +1313,8 @@ b.AddFakeLogging(collector, LogLevel.Trace).AddCorrelatedTUnit(LogLevel.Trace);
 ```
 
 `AddFakeLogging` is the capture-only variant (no tee). Both set the builder's minimum level and register the capture floor, so the vacuous-absence guard applies the same as with `CreateTeed`.
+
+**Pass the level to them, not to `SetMinimumLevel`.** `AddFakeLogging` and `AddTeedFakeLogging` call `SetMinimumLevel` with their `minimumLevel` argument (`Trace` when omitted). A `SetMinimumLevel` before them is overridden, so `b.SetMinimumLevel(LogLevel.Debug).AddTeedFakeLogging(collector)` captures at `Trace`; pass the level to them instead: `b.AddTeedFakeLogging(collector, LogLevel.Debug)`. A `SetMinimumLevel` after them changes what the builder passes on, while the capture floor stays at their argument: a higher level leaves records out that the floor says were captured, so an absence check at those levels passes without the floor guard naming it, and a lower level captures records below the floor, which the guard then calls never captured.
 
 ### Write the logs of a test that did not pass
 
@@ -1443,6 +1484,14 @@ await Assert.That(contract).MatchesSnapshot();
 1300 PaymentFailed Warning "Payment for order {OrderId} failed" OrderId
 ```
 
+With generated definitions, a class's `All` list *(v0.18.0+)* is the contract of the whole type, and a `[LoggerMessage]` method added later is in the baseline diff without a test change:
+
+```csharp
+using LogAssertions.Render;
+
+var contract = LogContractRenderer.Render(OrderServiceLogDefinitions.All);
+```
+
 Each line is the event ID, the event name (`?` when there is none), the level (`?` for a definition without one: a generated definition whose method takes the level as a parameter, or one created without a level), the template in quotes (`<no template>` when there is none, an empty template included), and the placeholder names in template order. Lines are ordered by event ID, then name, template, and level, and then by the line itself, whatever the input order (so definitions that differ only in a placeholder the template does not contain keep a fixed order), and end in LF; there is no header line. In the template, the event name, and the placeholder names, `\`, `"`, CR, LF, and tab are escaped so each definition stays on one line. The renderer reads only the definitions' `Id`, `Level`, `Template`, and `PlaceholderNames`: no reflection.
 
 ### Pin the records other tools read
@@ -1525,7 +1574,7 @@ Per [SemVer](https://semver.org/), the `0.x` series is initial development: anyt
 - The top-level shorthand entry points (`HasLoggedOnce`, `HasLoggedExactly`, `HasLoggedNothing`, `HasLoggedWarningOrAbove`, etc.) and `AssertAllAsync`.
 - The fluent chain methods on `HasLoggedAssertion`, `HasNotLoggedAssertion`, `HasLoggedSequenceAssertion`, `HasLoggedOnlyAssertion`, and `WillLogAssertion`: every named filter (`AtLevel`, `Containing`, `WithCategory`, `WithException`, `WithInnerException`, `WithInnerExceptionMessage`, `WithScopeProperty`, `WithScopeProperties`, etc.), every terminator (`Once`, `Exactly`, `Between`, `AtMostOncePer`, `GetMatch`, `GetMatches`, etc.), the sequence-step combinators (`Then`, `ThenAnyOrder`, `Step`), and the combinator methods (`WithFilter`, `MatchingAny`, `MatchingAll`, `Not`, `When`).
 - The `ILogRecordFilter` interface, the `LogFilter` static factory's public methods, `LogDefinition`, and `LogCall`.
-- `GenerateLogDefinitionsAttribute` and what the generator writes: one internal class per type, named `<Type>LogDefinitions` in the type's namespace, with one `LogDefinition` field per `[LoggerMessage]` method named after the method, and its warning IDs `LOGA001` to `LOGA004`.
+- `GenerateLogDefinitionsAttribute` and what the generator writes: one internal class per type, named `<Type>LogDefinitions` in the type's namespace, with one `LogDefinition` field per `[LoggerMessage]` method named after the method and the `All` list of them *(v0.18.0+)*, and its diagnostic IDs `LOGA001` to `LOGA005`.
 - `LogCapture` and the factories: `LogCollectorBuilder.Create` (with and without a `TimeProvider`) / `CreateDiscarding`, `TestOutputLogCollectorBuilder.CreateTeed` (with and without a `TimeProvider`) / `CreateTeedDiscarding`, and the `AddFakeLogging` / `AddTeedFakeLogging` builder extensions.
 - The `LogAssertionsTestLifetime` attribute.
 - The `FakeLogCollector` extension methods: `Filter`, `CountMatching`, `DumpTo`, `WaitForLogAsync`, `WaitForLogsAsync`, `DumpToTestOutput`, `DumpToTestOutputOnFailure`.
@@ -1579,7 +1628,23 @@ For per-package release notes:
 - **[`TracingAssertions.TUnit`](https://www.nuget.org/packages/TracingAssertions.TUnit/)**: fluent OpenTelemetry distributed-tracing (`Activity` / span) assertions: operation name, tags, status, kind, events, and parent/child, root and same-trace relationships, captured via a raw `ActivityListener` with no OpenTelemetry SDK dependency.
 - **[`MetricsAssertions.TUnit`](https://www.nuget.org/packages/MetricsAssertions.TUnit/)**: fluent assertions over `System.Diagnostics.Metrics` instruments (counters, histograms, gauges), built on `MetricCollector`.
 
-**Not a sibling, but often compared:** [`TUnit.Mocks.Logging`](https://tunit.dev/docs/writing-tests/mocking/logging/) gives you a `MockLogger` to inject and verify calls on, mock-style. This package asserts on what real loggers wrote into a `FakeLogCollector`, including structured state, scopes, and exceptions, across every category the code under test creates. Use the mock when the logger is a collaborator you inject by hand; use the collector when you test a service wired through `ILoggerFactory` or a host.
+### Compared with TUnit.Mocks.Logging
+
+Not a sibling, but often compared: [`TUnit.Mocks.Logging`](https://tunit.dev/docs/writing-tests/mocking/logging/) gives you a `MockLogger` to inject and verify calls on, mock-style. This package asserts on what real loggers wrote into a `FakeLogCollector`.
+
+| | TUnit.Mocks.Logging | LogAssertions.TUnit |
+|---|---|---|
+| What the test gets | A `MockLogger` (an `ILogger`) to pass to the class under test by hand | A `FakeLogCollector` that every logger of an `ILoggerFactory`, a host or a `WebApplicationFactory` writes into |
+| Categories | One per mock logger | Every category the code under test creates |
+| Structured values | Not kept: the formatted message only | `WithProperty`, typed with `WithProperty<T>`, checked against the keys the matched definition's records carry |
+| Scopes | Discarded | `WithScopeProperty`, `WithScopeProperties`, `WithScope<T>` |
+| Filters | Exact level, message text, exception type | Level ranges, event ID and name, category, definitions (`Matching`, generated from `[LoggerMessage]`), regex, `ContainingAnywhere`, combinators |
+| Waiting for background work | None | `WillLog`, `WaitForLogAsync` |
+| Gate, order, contract | None | `HasLoggedOnly`, `HasLoggedSequence`, `LogContractRenderer` |
+| Failure | `MockVerificationException` with the matching entries | A TUnit assertion failure with the expectation, the count and the captured records |
+| Setup | `Mock.Logger<T>()` | `LogCollectorBuilder.Create()`, or `AddFakeLogging` / `AddTeedFakeLogging` on a builder |
+
+Use the mock when the class under test takes one `ILogger<T>` you pass by hand and a level plus a text is the whole check; use the collector when the code logs through a factory or a host, or the test needs values, scopes, definitions or a wait.
 
 ---
 
