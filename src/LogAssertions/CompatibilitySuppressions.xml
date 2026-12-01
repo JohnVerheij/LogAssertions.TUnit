@@ -2,6 +2,20 @@
 <!-- https://learn.microsoft.com/dotnet/fundamentals/package-validation/diagnostic-ids -->
 <Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:LogAssertions.FakeLogRecordScopeExtensions</Target>
+    <Left>lib/net10.0/LogAssertions.dll</Left>
+    <Right>lib/net10.0/LogAssertions.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:LogAssertions.FakeLogRecordScopeExtensions</Target>
+    <Left>lib/net11.0/LogAssertions.dll</Left>
+    <Right>lib/net11.0/LogAssertions.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:LogAssertions.LogDefinition.Create(Microsoft.Extensions.Logging.EventId,System.Nullable{Microsoft.Extensions.Logging.LogLevel},System.String,System.Collections.Generic.IEnumerable{System.String},System.Boolean)</Target>
     <Left>lib/net10.0/LogAssertions.dll</Left>
