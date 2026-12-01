@@ -268,6 +268,42 @@ internal sealed class PropertyKeyCheckTests
             StringComparison.Ordinal);
     }
 
+    /// <summary>A MatchingAny nested in a MatchingAny, also two levels deep and with a MatchingCall, is checked as the
+    /// flat group, each definition instance once (a flat repeat too); a nested
+    /// disjunction with a filter that is not a definition leaves the group unchecked, as a flat one does.</summary>
+    [Test]
+    public async Task MatchingAny_Nested_IsCheckedAsTheFlatGroup(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector);
+        WriteItemFailed(logger, "A-1");
+        TestLogMessages.CycleStarted(logger, 3);
+        const string Expected =
+            "WithProperty key \"Typo\" is carried by none of the 2 record(s) of the matched definitions (CycleStarted#50 \"Cycle {CycleNumber} started\": 1 record(s), keys CycleNumber; "
+            + "ItemFailed#9 \"Item {ItemId} failed\": 1 record(s), keys ItemId)";
+
+        var nested = await CatchAsync(async () => await Assert.That(collector).HasNotLogged()
+            .MatchingAny(LogFilter.MatchingAny(CycleStarted, ItemFailed)).WithProperty("Typo", "x"));
+        var repeated = await CatchAsync(async () => await Assert.That(collector).HasNotLogged()
+            .MatchingAny(LogFilter.Matching(CycleStarted), LogFilter.MatchingAny(CycleStarted, ItemFailed)).WithProperty("Typo", "x"));
+        await Assert.That(collector).HasNotLogged()
+            .MatchingAny(LogFilter.Any(LogFilter.Matching(CycleStarted), LogFilter.AtLevel(LogLevel.Warning))).WithProperty("Typo", "x");
+
+        var itemCall = LogCall.Capture(static log => WriteItemFailed(log, "A-1"));
+        var deep = await CatchAsync(async () => await Assert.That(collector).HasNotLogged()
+            .MatchingAny(LogFilter.Any(LogFilter.MatchingAny(CycleStarted), LogFilter.MatchingCall(itemCall))).WithProperty("Typo", "x"));
+        var flat = await CatchAsync(async () => await Assert.That(collector).HasNotLogged()
+            .MatchingAny(CycleStarted, CycleStarted).WithProperty("Typo", "x"));
+
+        await Assert.That(nested!.Message).Contains(Expected, StringComparison.Ordinal);
+        await Assert.That(repeated!.Message).Contains(Expected, StringComparison.Ordinal);
+        await Assert.That(deep!.Message).Contains(Expected, StringComparison.Ordinal);
+        await Assert.That(flat!.Message).Contains(
+            "WithProperty key \"Typo\" is carried by none of the 1 record(s) of the matched definition CycleStarted#50 \"Cycle {CycleNumber} started\" (their keys: CycleNumber)",
+            StringComparison.Ordinal);
+    }
+
     /// <summary>A definition of a MatchingAny group without records says nothing about the keys its records would carry:
     /// with only the verbose form logged, a key of the terse form is legitimate, so the group is not checked.</summary>
     [Test]

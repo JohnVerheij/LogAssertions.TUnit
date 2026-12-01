@@ -77,6 +77,20 @@ await Assert.That(collector).HasNotLogged().AtLevelOrAbove(LogLevel.Error);
 await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal);
 ```
 
+**Assert a JSON payload logged in a scope (v0.18.0+):** `GetMatch()` returns the record and `GetScopeValue<T>(key)` the value its scopes hold under the key, so JsonAssertions.TUnit can compare it as JSON, whatever the writer's escaping and property order, with a failure that names the first path that differs.
+
+```csharp no-compile
+FakeLogRecord record = await Assert.That(collector)
+    .HasLogged()
+    .Matching(OrderShipped)
+    .WithScopeProperty("OrderJson")
+    .Once()
+    .GetMatch();
+
+// IsEquivalentJsonTo comes from JsonAssertions.TUnit.
+await Assert.That(record.GetScopeValue<string>("OrderJson")).IsEquivalentJsonTo(expectedJson);
+```
+
 **Wait for a log from background work (v0.14.0+):** background- or pump-driven logs can land after the triggering call returns, so a synchronous `HasLogged()` races the producer. Assert that the record will be logged; the wait wakes on each new record, with no polling and no real-time delay. The count is read from the collector right after the minimum number of matching records has been captured. Records captured by then count, including ones logged before the assertion ran; a record that arrives after the assertion has passed isn't checked (to pin "no more than one", assert `HasLogged()...Once()` after the work has settled). When the `timeout` (real time, from when the assertion runs) or the token ends the wait, the records captured by then decide: enough matching records pass, otherwise it fails with the expectation, the count, and the captured records:
 
 ```csharp

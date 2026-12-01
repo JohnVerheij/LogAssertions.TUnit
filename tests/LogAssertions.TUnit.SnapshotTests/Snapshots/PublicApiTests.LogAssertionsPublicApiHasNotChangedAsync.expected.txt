@@ -25,6 +25,10 @@ namespace LogAssertions
         public static System.Threading.Tasks.Task<Microsoft.Extensions.Logging.Testing.FakeLogRecord> WaitForLogAsync(this Microsoft.Extensions.Logging.Testing.FakeLogCollector collector, System.Func<Microsoft.Extensions.Logging.Testing.FakeLogRecord, bool> predicate, System.Threading.CancellationToken cancellationToken) { }
         public static System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.Logging.Testing.FakeLogRecord>> WaitForLogsAsync(this Microsoft.Extensions.Logging.Testing.FakeLogCollector collector, LogAssertions.ILogRecordFilter filter, int count, System.Threading.CancellationToken cancellationToken) { }
     }
+    public static class FakeLogRecordScopeExtensions
+    {
+        public static T? GetScopeValue<T>(this Microsoft.Extensions.Logging.Testing.FakeLogRecord record, string key) { }
+    }
     [System.AttributeUsage(System.AttributeTargets.Assembly, AllowMultiple=true)]
     public sealed class GenerateLogDefinitionsAttribute : System.Attribute
     {

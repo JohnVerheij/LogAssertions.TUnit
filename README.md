@@ -477,7 +477,7 @@ await Assert.That(collector).HasLogged()
 ... but WithProperty key "OrderID" is carried by none of the 3 record(s) of the matched definition LogOrderShipped#1202 "Order {OrderId} shipped to {City}" (their keys: OrderId, City)
 ```
 
-The check rests on the records alone. With no record of the definitions in the collector there is no check, and the chain counts as before; for `MatchingAny(...)`, every listed definition needs a record, as a definition without records says nothing about the keys its records would carry (the verbose and the terse form of one event, only one of them logged, keep their own keys). A key the records do carry is no typo, also one an enricher adds or the message template's own `{OriginalFormat}`. It is made only for a definition whose records share their keys: every definition except one generated from, or captured from, a method that the logging generator of Microsoft.Extensions.Telemetry compiled, which can leave out a `[LogProperties]` property that is `null`, so its records can carry different keys. The test project's own `[LoggerMessage]` methods are such methods: Microsoft.Extensions.Diagnostics.Testing, which this package depends on, brings in that generator. An enricher that adds a key to some records only can make the check fail for a key the records it holds happen to lack; create that definition with `recordsShareKeys: false` to leave it out: `LogDefinition.Create(d.Id, d.Level, d.Template, d.PlaceholderNames, recordsShareKeys: false)`. `WillLog` makes the check only when its wait ends without a match (a typo costs the timeout, and the failure names it), on the records held then, so an earlier record without the key does not end a wait that a later record would pass. Each step of a sequence, and each sub-step of `ThenAnyOrder`, is checked on its own. The check runs on a LogAssertions.TUnit chain; the core's `CountMatching`, `Filter` and `WaitForLogAsync` do not make it.
+The check rests on the records alone. With no record of the definitions in the collector there is no check, and the chain counts as before; for `MatchingAny(...)`, also one nested in another, every listed definition needs a record, as a definition without records says nothing about the keys its records would carry (the verbose and the terse form of one event, only one of them logged, keep their own keys). A key the records do carry is no typo, also one an enricher adds or the message template's own `{OriginalFormat}`. It is made only for a definition whose records share their keys: every definition except one generated from, or captured from, a method that the logging generator of Microsoft.Extensions.Telemetry compiled, which can leave out a `[LogProperties]` property that is `null`, so its records can carry different keys. The test project's own `[LoggerMessage]` methods are such methods: Microsoft.Extensions.Diagnostics.Testing, which this package depends on, brings in that generator. An enricher that adds a key to some records only can make the check fail for a key the records it holds happen to lack; create that definition with `recordsShareKeys: false` to leave it out: `LogDefinition.Create(d.Id, d.Level, d.Template, d.PlaceholderNames, recordsShareKeys: false)`. `WillLog` makes the check only when its wait ends without a match (a typo costs the timeout, and the failure names it), on the records held then, so an earlier record without the key does not end a wait that a later record would pass. Each step of a sequence, and each sub-step of `ThenAnyOrder`, is checked on its own. The check runs on a LogAssertions.TUnit chain; the core's `CountMatching`, `Filter` and `WaitForLogAsync` do not make it.
 
 ### Scope filters
 
@@ -889,6 +889,22 @@ await Assert.That(retries).Count().IsEqualTo(3);
 `.GetMatch()` throws `InvalidOperationException` upfront if the chain's count expectation doesn't constrain the match count to exactly one: fail-fast on a nonsensical "give me the single match" expectation against a chain that allows N matches.
 
 The returned list from `.GetMatches()` is a defensive snapshot captured at evaluation time; it isn't bound to the live collector.
+
+**A value from the record's scopes (v0.18.0+).** `record.GetScopeValue<T>(key)` returns the value under a key in the record's scopes, from the innermost scope that carries it, as the object the scope holds. It hands a value to an assertion on the value itself, such as a JSON payload logged in a scope: JsonAssertions.TUnit compares it as JSON, so the writer's escaping (`\u002B` for `+`) and the property order do not matter, and a failure names the first path that differs, which a `WithScopeProperty` predicate cannot say.
+
+```csharp no-compile
+FakeLogRecord record = await Assert.That(collector)
+    .HasLogged()
+    .Matching(OrderShipped)
+    .WithScopeProperty("OrderJson")
+    .Once()
+    .GetMatch();
+
+// IsEquivalentJsonTo comes from JsonAssertions.TUnit.
+await Assert.That(record.GetScopeValue<string>("OrderJson")).IsEquivalentJsonTo(expectedJson);
+```
+
+It reads the scopes `WithScopeProperty` reads (each `IEnumerable<KeyValuePair<string, object?>>`, such as a `Dictionary<string, object?>` or a scope from a message template), but takes one value where that filter accepts any scope with the key: the innermost scope that carries the key gives it, and within one scope the first pair. A key that no scope carries throws `KeyNotFoundException`, naming the keys the scopes do carry, so a typo does not read as `null`; a value of another type throws `InvalidCastException`, naming both types; and a scope that is not materialized is read up to 1,000,000 pairs, past which, with the key not found in it or in a scope inside it, the call throws `InvalidOperationException`.
 
 Inside `Assert.Multiple()`, TUnit records a failed assertion instead of throwing it, so there is no match to return. `.GetMatch()` and `.GetMatches()` (also on `WillLog`) then throw `InvalidOperationException`, whose message names the failure; the scope still reports the original failure when it ends.
 
@@ -1598,7 +1614,7 @@ The current surface covers the common cases: composable filters, count terminato
 - **Sequence:** `ThenImmediately`, `NotInterleaved`, `InOrder`, `HasNotLoggedSequence`, cursor control (`FromNewest` / `SinceLastAssert`).
 - **Bigger pieces:** `ToVerifyString()` golden files. Adapters for other test frameworks are not planned; the family targets TUnit.
 
-Declined by design: an analyzer policing our own API, and silently injecting global usings via a package `.props` file. Out of scope for AOT: anonymous-object scope inspection and JSON matching.
+Declined by design: an analyzer policing our own API, and silently injecting global usings via a package `.props` file. Out of scope for AOT: anonymous-object scope inspection and JSON matching (`GetScopeValue<T>` hands a JSON payload in a scope to JsonAssertions.TUnit instead).
 
 [Open a feature request](https://github.com/JohnVerheij/LogAssertions.TUnit/issues/new?template=feature_request.yml) if you would use any of these.
 

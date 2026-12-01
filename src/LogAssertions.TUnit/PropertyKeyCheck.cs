@@ -18,7 +18,7 @@ internal static class PropertyKeyCheck
     /// <summary>Describes the first property check of <paramref name="filters"/> (a conjunction) whose key none of the
     /// records of a matched definition carries, or returns <see langword="null"/> when there is none. A conjunction nested
     /// with <c>All</c> or <c>MatchingAll</c> counts as part of it; a disjunction other than <c>MatchingAny</c> over
-    /// definitions, and a negation, do not. A group of definitions is checked only when the records of every definition of
+    /// definitions (a <c>MatchingAny</c> nested in one included), and a negation, do not. A group of definitions is checked only when the records of every definition of
     /// the group share their keys and the collector holds at least one record of every definition of the group: a
     /// definition without records says nothing about the keys its records would carry.</summary>
     /// <param name="filters">The filters of the conjunction.</param>
@@ -76,21 +76,44 @@ internal static class PropertyKeyCheck
     };
 
     /// <summary>Returns the definitions of a <c>MatchingAny</c> filter: a disjunction whose children all match a
-    /// definition, with <c>Matching</c> or <c>MatchingCall</c>; <see langword="null"/> for any other disjunction.</summary>
+    /// definition, with <c>Matching</c> or <c>MatchingCall</c>, or are such disjunctions themselves (a
+    /// <c>MatchingAny</c> nested in one), each definition instance once; <see langword="null"/> for any other
+    /// disjunction.</summary>
     /// <param name="any">The disjunction.</param>
     /// <returns>The definitions, or <see langword="null"/>.</returns>
     private static LogDefinition[]? AnyDefinitions(OrFilter any)
     {
-        var definitions = new LogDefinition[any.Children.Count];
-        for (var i = 0; i < definitions.Length; i++)
-        {
-            if (DefinitionOf(any.Children[i]) is not { } definition)
-                return null;
+        List<LogDefinition> definitions = [];
+        return AddDefinitions(any, definitions) && definitions.Count > 0 ? [.. definitions] : null;
+    }
 
-            definitions[i] = definition;
+    /// <summary>Adds the definitions of the children of <paramref name="any"/> to <paramref name="definitions"/>,
+    /// descending into nested disjunctions; returns <see langword="false"/> at the first child that is neither a
+    /// definition filter nor such a disjunction.</summary>
+    /// <param name="any">The disjunction.</param>
+    /// <param name="definitions">Receives the definitions, each instance once.</param>
+    /// <returns><see langword="true"/> when every child matches a definition.</returns>
+    private static bool AddDefinitions(OrFilter any, List<LogDefinition> definitions)
+    {
+        foreach (var child in any.Children)
+        {
+            if (child is OrFilter nested)
+            {
+                if (!AddDefinitions(nested, definitions))
+                    return false;
+            }
+            else if (DefinitionOf(child) is { } definition)
+            {
+                if (!definitions.Contains(definition))
+                    definitions.Add(definition);
+            }
+            else
+            {
+                return false;
+            }
         }
 
-        return definitions.Length > 0 ? definitions : null;
+        return true;
     }
 
     /// <summary>Returns the definition a <c>Matching</c> or <c>MatchingCall</c> filter matches; <see langword="null"/> for
