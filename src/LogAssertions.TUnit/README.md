@@ -61,7 +61,7 @@ public async Task Validation_failure_is_logged()
 
 Plus shorthands: `HasLoggedOnce()`, `HasLoggedExactly(int)`, `HasLoggedAtLeast(int)`, `HasLoggedAtMost(int)`, `HasLoggedBetween(int, int)`, `HasLoggedNothing()`, `HasLoggedWarningOrAbove()`, `HasLoggedErrorOrAbove()`.
 
-Filters chain with AND semantics: `AtLevel`, `AtLevelOrAbove`, `Containing`, `WithException<T>`, `WithException`, `WithoutException` *(v0.6.0+)*, `WithInnerException<T>` *(v0.4.0+)*, `WithInnerExceptionMessage` *(v0.4.0+)*, `WithProperty`, `WithProperty<T>` *(v0.6.0+)*, `WithCategory`, `WithEventId`, `WithScope<T>`, `WithScopeProperty`, `WithScopeProperty<T>` *(v0.6.0+)*, `WithScopeProperties` *(v0.4.0+)*, `Matching(LogDefinition)` / `MatchingCall(...)` *(v0.11.0+)*, plus combinators `MatchingAny`/`MatchingAll`/`Not`/`WithFilter` for composable filter objects. Count terminators on `HasLogged()`: `Once`, `Exactly`, `AtLeast`, `AtMost`, `Between`, `Never`, plus `AtMostOncePer(TimeSpan)` *(v0.14.0+)* for spacing. Sequence assertions chain via `Then()` (strict order) or `ThenAnyOrder(...)` *(v0.4.0+)* (concurrent group; sub-steps may match in any order). [Full filter reference on GitHub.](https://github.com/JohnVerheij/LogAssertions.TUnit#filter-reference)
+Filters chain with AND semantics: `AtLevel`, `AtLevelOrAbove`, `Containing`, `ContainingAnywhere` *(v0.18.0+)*, `WithException<T>`, `WithException`, `WithoutException` *(v0.6.0+)*, `WithInnerException<T>` *(v0.4.0+)*, `WithInnerExceptionMessage` *(v0.4.0+)*, `WithProperty`, `WithProperty<T>` *(v0.6.0+)*, `WithCategory`, `WithEventId`, `WithScope<T>`, `WithScopeProperty`, `WithScopeProperty<T>` *(v0.6.0+)*, `WithScopeProperties` *(v0.4.0+)*, `Matching(LogDefinition)` / `MatchingCall(...)` *(v0.11.0+)*, plus combinators `MatchingAny`/`MatchingAll`/`Not`/`WithFilter` for composable filter objects. Count terminators on `HasLogged()`: `Once`, `Exactly`, `AtLeast`, `AtMost`, `Between`, `Never`, plus `AtMostOncePer(TimeSpan)` *(v0.14.0+)* for spacing. Sequence assertions chain via `Then()` (strict order) or `ThenAnyOrder(...)` *(v0.4.0+)* (concurrent group; sub-steps may match in any order). [Full filter reference on GitHub.](https://github.com/JohnVerheij/LogAssertions.TUnit#filter-reference)
 
 ## Cookbook
 
@@ -69,6 +69,26 @@ Filters chain with AND semantics: `AtLevel`, `AtLevelOrAbove`, `Containing`, `Wi
 
 ```csharp
 await Assert.That(collector).HasNotLogged().AtLevelOrAbove(LogLevel.Error);
+```
+
+**Assert a secret was never logged (v0.18.0+):** `Containing` searches the formatted message only; `ContainingAnywhere` also searches the property values, the scopes (their values, items, or text), and the messages of the exception and of the exceptions it wraps, with invariant-culture text; only materialized collections are enumerated (a lazy query or a generator is read by its text, so a secret only in its elements is not found), and a scope of `KeyValuePair<string, object?>` pairs one pair at a time up to the first hit (when the substring is nowhere in the record and the scope goes on past 1,000,000 pairs, it throws instead of reading on); a scope is read when the assertion runs; a failure says, under each listed record, where it found the substring:
+
+```csharp
+await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal);
+```
+
+**Assert a JSON payload logged in a scope (v0.18.0+):** `GetMatch()` returns the record and `GetScopeValue<T>(key)` the value its scopes hold under the key, so JsonAssertions.TUnit can compare it as JSON, whatever the writer's escaping and property order, with a failure that names the first path that differs.
+
+```csharp no-compile
+FakeLogRecord record = await Assert.That(collector)
+    .HasLogged()
+    .Matching(OrderShipped)
+    .WithScopeProperty("OrderJson")
+    .Once()
+    .GetMatch();
+
+// IsEquivalentJsonTo comes from JsonAssertions.TUnit.
+await Assert.That(record.GetScopeValue<string>("OrderJson")).IsEquivalentJsonTo(expectedJson);
 ```
 
 **Wait for a log from background work (v0.14.0+):** background- or pump-driven logs can land after the triggering call returns, so a synchronous `HasLogged()` races the producer. Assert that the record will be logged; the wait wakes on each new record, with no polling and no real-time delay. The count is read from the collector right after the minimum number of matching records has been captured. Records captured by then count, including ones logged before the assertion ran; a record that arrives after the assertion has passed isn't checked (to pin "no more than one", assert `HasLogged()...Once()` after the work has settled). When the `timeout` (real time, from when the assertion runs) or the token ends the wait, the records captured by then decide: enough matching records pass, otherwise it fails with the expectation, the count, and the captured records:
@@ -109,7 +129,7 @@ host = await started;
 
 **A teed logger that keeps nothing (v0.14.0+):** `TestOutputLogCollectorBuilder.CreateTeedDiscarding()` returns an enabled factory (so `[LoggerMessage]` and `IsEnabled`-guarded code runs) that keeps no records but tees them to the report: for fixtures and long-lived hosts nobody asserts on.
 
-**Wire into an existing builder (v0.9.0+):** `AddTeedFakeLogging(this ILoggingBuilder, ...)` composes the same capture and tee into a logging builder you already own (an ASP.NET Core test host, any `LoggerFactory.Create` callback), per test or shared across tests. To add another provider, chain it: `.AddTeedFakeLogging(collector).AddProvider(provider)`, or for TUnit's correlated output `.AddFakeLogging(collector, level).AddCorrelatedTUnit(level)` from `TUnit.Logging.Microsoft`. `AddFakeLogging` is the capture-only variant. If you previously hand-rolled an `AddTeedFakeLogging` extension of your own, remove it to avoid an ambiguous-call (CS0121) collision.
+**Wire into an existing builder (v0.9.0+):** `AddTeedFakeLogging(this ILoggingBuilder, ...)` composes the same capture and tee into a logging builder you already own (an ASP.NET Core test host, any `LoggerFactory.Create` callback), per test or shared across tests. It sets the builder's minimum level to its `minimumLevel` argument (`Trace` when omitted), as `AddFakeLogging` does: a `SetMinimumLevel` before it is overridden, so pass the level to it instead (`AddTeedFakeLogging(collector, LogLevel.Debug)`); one after it leaves the capture floor at the argument, which the absence guard then misreads. To add another provider, chain it: `.AddTeedFakeLogging(collector).AddProvider(provider)`, or for TUnit's correlated output `.AddFakeLogging(collector, level).AddCorrelatedTUnit(level)` from `TUnit.Logging.Microsoft`. `AddFakeLogging` is the capture-only variant. If you previously hand-rolled an `AddTeedFakeLogging` extension of your own, remove it to avoid an ambiguous-call (CS0121) collision.
 
 **Write the logs of a test that did not pass (v0.14.0+):** arm once in the test or a `[Before(Test)]` hook; when the test fails, times out, or is canceled, the records captured since the call are written to its output, each with its timestamp from the collector's clock (needs the lifetime attribute):
 
@@ -147,6 +167,8 @@ await Assert.That(collector).HasLogged()
 await Assert.That(collector).HasLogged().Matching(OrderServiceLogDefinitions.LogOrderShipped).Once();
 ```
 
+Each generated class also has an `All` list of its definitions *(v0.18.0+)*, for the contract of the whole type in one call (below); a method named `All` keeps that name for its own definition, and its class has no list (info `LOGA005`).
+
 **Assert a `[LoggerMessage]` definition was logged by identity (v0.11.0+):** take it from the generated definitions, or capture the definition once (argument values in the capture lambda are throwaway) and assert by identity: event ID, name, and template. Wording edits stop breaking the test; a renamed definition breaks at compile time:
 
 ```csharp
@@ -164,6 +186,8 @@ await Assert.That(collector).HasLogged()
     .MatchingCall(log => LogMessages.OrderShipped(log, 42, "NYC")).Once();
 ```
 
+A `WithProperty` key that none of the collected records of the matched definitions carries fails the assertion and lists the keys they do carry *(v0.18.0+)*: such a check cannot see a value, so under `HasNotLogged()` it would pass without testing anything. No records of the definitions, no check; with `MatchingAny`, every listed definition needs a record, and one that also lists another filter (such as `Containing`) is not checked, nor is a `WithProperty` inside `Not(...)` or `MatchingAny(...)`; `WillLog` checks when its wait ends, on the records held then (a typo costs the timeout; an expected `null` fails at the first record). A definition generated or captured from a method that Microsoft.Extensions.Telemetry's logging generator compiled is not checked, as its records can carry different keys; that includes the test project's own `[LoggerMessage]` methods (Microsoft.Extensions.Diagnostics.Testing brings that generator in). To leave any other definition out (an enricher that adds a key to some records only), create it with `recordsShareKeys: false`; in a `MatchingAny` group it leaves the whole group unchecked. `WithProperty<T>(key, value)` compares as logged *(v0.18.0+)*: a `DateTimeOffset` with milliseconds matches the record logged in the same second, also in another offset; a `Nullable<T>` argument does not compile (CS0313): pass `.Value`, or `(string?)null` for an absent or null value.
+
 A `private` `[LoggerMessage]` method can't be captured (the capture calls it) or generated (it is not in the reference assembly): match its records with `WithEventId(int)` / `WithEventName(string)` instead, or promote it to `internal` plus `[InternalsVisibleTo]` for the test project; production code never references this package. The `HasLoggedOnly` gate allows definitions, so a method you allow there must be `internal`. **Where Roslynator's RCS1158 is enabled, definitions you assert on can't live on a generic type**: it fires once they are non-private, so host them in a non-generic `static partial class`. Without that rule a generic type works too: a capture closes it (`Repository<int>.LogSaved`), and the generated class carries its number of type parameters (`Repository_1LogDefinitions`).
 
 **Pin the log contract (v0.14.0+):** `LogContractRenderer.Render(definitions)` (in `LogAssertions.Render`) writes one deterministic line per definition, so with `MatchesSnapshot()` a renamed placeholder or a reworded template shows as a diff:
@@ -172,6 +196,9 @@ A `private` `[LoggerMessage]` method can't be captured (the capture calls it) or
 using LogAssertions.Render;
 
 var contract = LogContractRenderer.Render([OrderProcessed, OrderShipped]);
+
+// every generated definition of a type (v0.18.0+)
+var typeContract = LogContractRenderer.Render(OrderServiceLogDefinitions.All);
 ```
 
 ```csharp no-compile
@@ -241,7 +268,7 @@ await Assert.That(collector).AssertAllAsync(
 
 ## Failure diagnostics
 
-On a failed count assertion, the exception message includes the expectation, the actual count, and a snapshot of the captured records (level abbreviation, category, message, structured properties, scopes, exception): the last 50 *(v0.14.0+)*, after one line that counts the earlier ones. A sequence failure names the step that did not match; a `HasLoggedOnly` failure lists the unexpected records and the allowlist; a capture-floor failure explains the floor. The explicit dumps (`DumpTo`, `DumpToTestOutput`, `DumpToTestOutputOnFailure`) write every record. No need for `Console.WriteLine` debugging: every dimension you can filter on is also rendered in the failure message.
+On a failed count assertion, the exception message includes the expectation, the actual count, and a snapshot of the captured records (level abbreviation, category, message, structured properties, scopes, exception): the last 50 *(v0.14.0+)*, after one line that counts the earlier ones; when a matching record is older than those, the matching records themselves *(v0.18.0+)*. One text (a message, a property value, a scope, an exception message) is written up to 2,000 characters, then `... (N more characters)` *(v0.18.0+)*. A sequence failure names the step that did not match; a `HasLoggedOnly` failure lists the unexpected records and the allowlist; a capture-floor failure explains the floor. The explicit dumps (`DumpTo`, `DumpToTestOutput`, `DumpToTestOutputOnFailure`) write every record. No need for `Console.WriteLine` debugging: every dimension you can filter on is also rendered in the failure message.
 
 [Full failure-diagnostics example, design notes, stability intent, and roadmap on GitHub.](https://github.com/JohnVerheij/LogAssertions.TUnit#failure-diagnostics)
 

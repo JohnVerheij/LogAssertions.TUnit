@@ -25,7 +25,8 @@ namespace LogAssertions;
 /// it is canceled, the collector decides: if it holds enough matching records (also ones captured just before the
 /// cancellation, or before the call with a token that was already canceled), the wait returns them; otherwise it throws
 /// <see cref="OperationCanceledException"/> with a message that says how many records the collector holds and how many
-/// of them match.
+/// of them match, then lists the records (the last 50), as an assertion failure does, so a wait that timed out shows
+/// what was logged instead.
 /// </para>
 /// <para>
 /// In a TUnit test that asserts on the record rather than using it, LogAssertions.TUnit's
@@ -103,10 +104,32 @@ public static class FakeLogCollectorWaitExtensions
     /// <exception cref="InvalidOperationException">The collector's record stream ended before enough matching records
     /// arrived. <c>FakeLogCollector.GetLogsAsync</c> does not end today; the wait fails rather than return fewer
     /// records should a later version end it.</exception>
-    public static async Task<IReadOnlyList<FakeLogRecord>> WaitForLogsAsync(
+    public static Task<IReadOnlyList<FakeLogRecord>> WaitForLogsAsync(
         this FakeLogCollector collector,
         ILogRecordFilter filter,
         int count,
+        CancellationToken cancellationToken)
+        => WaitForMatchesAsync(collector, filter, count, listRecordsOnCancellation: true, cancellationToken);
+
+    /// <summary>Waits as <see cref="WaitForLogsAsync(FakeLogCollector, ILogRecordFilter, int, CancellationToken)"/>
+    /// does; a caller that writes its own failure on cancellation skips the listing of the records.</summary>
+    /// <param name="collector">The collector to wait on.</param>
+    /// <param name="filter">The filter the records must match.</param>
+    /// <param name="count">The number of matching records to wait for. Must be positive.</param>
+    /// <param name="listRecordsOnCancellation">Whether the message of the <see cref="OperationCanceledException"/>
+    /// lists the collected records.</param>
+    /// <param name="cancellationToken">The only bound of the wait.</param>
+    /// <returns>The first <paramref name="count"/> matching records.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="collector"/> or <paramref name="filter"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is not positive.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before enough
+    /// matching records arrived.</exception>
+    internal static async Task<IReadOnlyList<FakeLogRecord>> WaitForMatchesAsync(
+        FakeLogCollector collector,
+        ILogRecordFilter filter,
+        int count,
+        bool listRecordsOnCancellation,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(collector);
@@ -129,10 +152,11 @@ public static class FakeLogCollectorWaitExtensions
                 return held;
             }
 
+            var headline = string.Create(
+                CultureInfo.InvariantCulture,
+                $"Waiting for {count} log record(s) where {LogAssertionRendering.Describe(filter)}: {held.Count} matched among the {collected.Count} record(s) collected before the wait was canceled.");
             throw new OperationCanceledException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"Waiting for {count} log record(s) where {LogAssertionRendering.Describe(filter)}: {held.Count} matched among the {collected.Count} record(s) collected before the wait was canceled."),
+                listRecordsOnCancellation ? LogAssertionRendering.WithCapturedRecords(headline, collected) : headline,
                 exception,
                 cancellationToken);
         }

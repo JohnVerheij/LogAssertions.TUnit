@@ -81,6 +81,8 @@ public static class LogSnapshotRenderer
     /// <see cref="string.Empty"/> when the collector has captured nothing.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="collector"/> is
     /// <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">A scope of pairs that is not materialized, which can be endless, did
+    /// not end within 1,000,000 pairs.</exception>
     public static string Render(FakeLogCollector collector, LogSnapshotOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(collector);
@@ -222,7 +224,7 @@ public static class LogSnapshotRenderer
             return;
         }
 
-        if (scope is IEnumerable<KeyValuePair<string, object?>> kvps && AppendScopeProperties(sb, kvps))
+        if (scope is IEnumerable<KeyValuePair<string, object?>> kvps && AppendScopeProperties(sb, scope, kvps))
         {
             return;
         }
@@ -231,15 +233,27 @@ public static class LogSnapshotRenderer
     }
 
     /// <summary>Appends a structured scope's properties as <c>key=value</c> pairs, leaving out the original
-    /// format.</summary>
+    /// format. A scope that is not materialized, which can be endless, is read up to
+    /// <see cref="ValueShapes.LazyPairLimit"/> pairs.</summary>
     /// <param name="sb">The target builder.</param>
+    /// <param name="scope">The scope.</param>
     /// <param name="kvps">The scope's properties.</param>
     /// <returns><see langword="true"/> when at least one property was appended.</returns>
-    private static bool AppendScopeProperties(StringBuilder sb, IEnumerable<KeyValuePair<string, object?>> kvps)
+    /// <exception cref="InvalidOperationException">The scope is not materialized and did not end within
+    /// <see cref="ValueShapes.LazyPairLimit"/> pairs.</exception>
+    private static bool AppendScopeProperties(StringBuilder sb, object scope, IEnumerable<KeyValuePair<string, object?>> kvps)
     {
         var any = false;
+        var materialized = ValueShapes.HasElements(scope);
+        var read = 0;
         foreach (var kvp in kvps)
         {
+            if (!materialized && read == ValueShapes.LazyPairLimit)
+            {
+                throw ValueShapes.Unending("LogSnapshotRenderer wrote", scope, "it cannot write the scope in full");
+            }
+
+            read++;
             if (string.Equals(kvp.Key, OriginalFormatKey, StringComparison.Ordinal))
             {
                 continue;

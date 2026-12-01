@@ -103,6 +103,23 @@ internal sealed class ConsumerSurfaceSmokeTests
     }
 
     /// <summary>
+    /// Pins that the v0.18.0 <c>GetScopeValue&lt;T&gt;</c> resolves through the README's global usings and reads a value
+    /// from the scopes of the record <c>GetMatch()</c> returns, for an assertion on the value itself.
+    /// </summary>
+    [Test]
+    public async Task GetScopeValueReadsAScopeOfTheMatchAsync(CancellationToken cancellationToken)
+    {
+        using var factory = LogCollectorBuilder.Create();
+        ILogger logger = factory.CreateLogger("ConsumerCategory");
+        using (logger.BeginScope(new System.Collections.Generic.Dictionary<string, object?>(StringComparer.Ordinal) { ["PayloadJson"] = "{\"a\":1}" }))
+            logger.LogInformation("payload sent");
+
+        FakeLogRecord match = await Assert.That(factory.Collector).HasLogged().WithScopeProperty("PayloadJson").Once().GetMatch();
+
+        await Assert.That(match.GetScopeValue<string>("PayloadJson")).IsEqualTo("{\"a\":1}");
+    }
+
+    /// <summary>
     /// Pins that the v0.3.0 inspection helper <c>DumpToTestOutput()</c> resolves and runs
     /// inside an external-consumer test project. The TUnit-bound entry point lives in the
     /// <c>LogAssertions.TUnit</c> namespace; this test exercises explicit-import resolution

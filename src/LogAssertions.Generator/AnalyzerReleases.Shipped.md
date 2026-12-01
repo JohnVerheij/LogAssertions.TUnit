@@ -1,3 +1,11 @@
+## Release 0.18.0
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|-------
+LOGA005 | LogAssertions | Info | A [LoggerMessage] method is named All
+
 ## Release 0.17.0
 
 ### New Rules

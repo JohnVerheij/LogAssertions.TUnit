@@ -332,4 +332,33 @@ internal sealed class HasLoggedSequenceAnyOrderTests
                 s => s.Containing("info", StringComparison.Ordinal),
                 s => s.Containing("specific", StringComparison.Ordinal));
     }
+
+    /// <summary>The expression text writes each sub-step as its own lambda (v0.18.0), instead of the sub-steps' filters
+    /// flattened into the outer chain; an empty sub-step reads <c>s =&gt; s</c>, and a filter after the group stays in the
+    /// outer chain.</summary>
+    [Test]
+    public async Task ThenAnyOrder_ExpressionText_WritesEachSubStep(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var collector = new Microsoft.Extensions.Logging.Testing.FakeLogCollector();
+
+        AssertionException? exception = null;
+        try
+        {
+            await Assert.That(collector).HasLoggedSequence()
+                .Containing("first", StringComparison.Ordinal)
+                .ThenAnyOrder(
+                    s => _ = s.Containing("second", StringComparison.Ordinal).AtLevel(LogLevel.Warning),
+                    s => { })
+                .Containing("tail", StringComparison.Ordinal);
+        }
+        catch (AssertionException caught)
+        {
+            exception = caught;
+        }
+
+        await Assert.That(exception!.Message).Contains(
+            ".Containing(\"first\", Ordinal).ThenAnyOrder(s => s.Containing(\"second\", Ordinal).AtLevel(Warning), s => s).Containing(\"tail\", Ordinal)",
+            StringComparison.Ordinal);
+    }
 }

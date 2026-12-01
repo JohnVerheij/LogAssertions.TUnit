@@ -217,4 +217,42 @@ internal sealed class LogDefinitionTests
         await Assert.That(() => LogFilter.Matching((LogDefinition)null!)).Throws<ArgumentNullException>();
         await Assert.That(() => LogFilter.MatchingCall(null!)).Throws<ArgumentNullException>();
     }
+
+    /// <summary>A capture reads the state itself: through a decorator that passes the call on with the state typed as
+    /// <see cref="object"/>, the state of Microsoft.Extensions.Telemetry's logging generator is still seen, so the records of
+    /// the captured definition are not taken to share their keys; a call without a state is no such state.</summary>
+    [Test]
+    public async Task Capture_ReadsTheStateItself(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var direct = LogDefinition.Capture(static log => CoreTestLogMessages.OrderPlaced(log, 7, "bob"));
+        var erased = LogDefinition.Capture(static log =>
+        {
+            ErasingLogger decorator = new(log);
+            CoreTestLogMessages.OrderPlaced(decorator, 7, "bob");
+        });
+        var stateless = LogDefinition.Capture(static log => log.Log<object?>(LogLevel.Information, new EventId(5, "Stateless"), null, null, static (_, _) => "no state"));
+
+        await Assert.That(direct.RecordsShareKeys).IsFalse();
+        await Assert.That(erased.RecordsShareKeys).IsFalse();
+        await Assert.That(stateless.RecordsShareKeys).IsTrue();
+    }
+
+    /// <summary>A decorator that passes every call on with the state typed as <see cref="object"/>, as some wrappers
+    /// do.</summary>
+    /// <param name="inner">The logger it passes the calls to.</param>
+    private sealed class ErasingLogger(ILogger inner) : ILogger
+    {
+        /// <inheritdoc/>
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => inner.BeginScope(state);
+
+        /// <inheritdoc/>
+        public bool IsEnabled(LogLevel logLevel) => inner.IsEnabled(logLevel);
+
+        /// <inheritdoc/>
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => inner.Log<object?>(logLevel, eventId, state, exception, (erased, error) => erased is TState typed ? formatter(typed, error) : string.Empty);
+    }
 }

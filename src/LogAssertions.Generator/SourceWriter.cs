@@ -6,7 +6,8 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace LogAssertions.Generator;
 
-/// <summary>Writes the generated class of one type: a <c>LogDefinition</c> field per method, built from literals.</summary>
+/// <summary>Writes the generated class of one type: a <c>LogDefinition</c> field per method, built from literals, and the
+/// <c>All</c> list of them.</summary>
 internal static class SourceWriter
 {
     /// <summary>The members a static class inherits from <see langword="object"/> that a field can hide: a field with one of
@@ -43,7 +44,13 @@ internal static class SourceWriter
             if (i > 0)
                 sb.Append('\n');
 
-            WriteField(sb, indent + "    ", type.Methods[i]);
+            WriteField(sb, indent + "    ", type.Methods[i], type.RecordsShareKeys);
+        }
+
+        if (type.ListsAll)
+        {
+            sb.Append('\n');
+            WriteAll(sb, indent + "    ", type.Methods);
         }
 
         sb.Append(indent).Append("}\n");
@@ -57,7 +64,9 @@ internal static class SourceWriter
     /// <param name="sb">The source being written.</param>
     /// <param name="indent">The indentation of the field.</param>
     /// <param name="method">The definition.</param>
-    private static void WriteField(StringBuilder sb, string indent, MethodDefinition method)
+    /// <param name="recordsShareKeys">Whether every record of the definition carries the same keys; when not, the
+    /// definition is created with <c>recordsShareKeys: false</c>.</param>
+    private static void WriteField(StringBuilder sb, string indent, MethodDefinition method, bool recordsShareKeys)
     {
         sb.Append(indent).Append("/// <summary>The definition of <c>").Append(Xml(method.MethodName)).Append("</c>.</summary>\n")
             .Append(indent).Append(System.Array.IndexOf(ObjectMembers, method.MethodName) >= 0 ? "public static new readonly " : "public static readonly ")
@@ -67,7 +76,28 @@ internal static class SourceWriter
             .Append(method.EventId.ToString(CultureInfo.InvariantCulture)).Append(", ").Append(Literal(method.EventName)).Append("),\n")
             .Append(indent).Append("        ").Append(Level(method.Level)).Append(",\n")
             .Append(indent).Append("        ").Append(method.Template is null ? "null" : Literal(method.Template)).Append(",\n")
-            .Append(indent).Append("        ").Append(Names(method.PlaceholderNames)).Append(");\n");
+            .Append(indent).Append("        ").Append(Names(method.PlaceholderNames))
+            .Append(recordsShareKeys ? ");\n" : ",\n" + indent + "        false);\n");
+    }
+
+    /// <summary>Writes the <c>All</c> list: every definition of the class, in field order. A class is written only when
+    /// it has a definition, so the list is never empty.</summary>
+    /// <param name="sb">The source being written.</param>
+    /// <param name="indent">The indentation of the field.</param>
+    /// <param name="methods">The definitions.</param>
+    private static void WriteAll(StringBuilder sb, string indent, System.Collections.Immutable.ImmutableArray<MethodDefinition> methods)
+    {
+        sb.Append(indent).Append("/// <summary>Every definition of this class, in field order.</summary>\n")
+            .Append(indent).Append("public static readonly global::System.Collections.Generic.IReadOnlyList<global::LogAssertions.LogDefinition> ")
+            .Append(DefinitionScanner.AllListName).Append(" =\n")
+            .Append(indent).Append("    global::System.Array.AsReadOnly(new global::LogAssertions.LogDefinition[]\n")
+            .Append(indent).Append("    {\n");
+        foreach (var method in methods)
+        {
+            sb.Append(indent).Append("        ").Append(Identifier(method.MethodName)).Append(",\n");
+        }
+
+        sb.Append(indent).Append("    });\n");
     }
 
     /// <summary>Writes a level as a C# expression.</summary>

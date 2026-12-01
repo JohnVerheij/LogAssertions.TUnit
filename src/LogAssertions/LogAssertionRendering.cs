@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
@@ -29,6 +31,14 @@ public static class LogAssertionRendering
     /// Explicit dumps are not capped.</summary>
     internal const int FailureRecordLimit = 50;
 
+    /// <summary>The most items or pairs a scope line writes of one collection, then <c>... (N more)</c>. A search reads
+    /// them all.</summary>
+    internal const int ScopeItemLimit = 20;
+
+    /// <summary>The most characters a failure or dump writes of one text (a message, a property value, a scope value or
+    /// text, an exception message), then <c>... (N more characters)</c>. A search reads every character.</summary>
+    internal const int TextLimit = 2_000;
+
     /// <summary>
     /// Appends the captured-records section to <paramref name="sb"/>: one summary line per
     /// record (<c>[lvl] category: message</c>) followed by indented detail lines for any
@@ -56,6 +66,29 @@ public static class LogAssertionRendering
     }
 
     /// <summary>
+    /// Renders <paramref name="headline"/>, a blank line, the total count, and the records (the last
+    /// <see cref="FailureRecordLimit"/>, as <see cref="AppendFailureRecords"/> writes them): the body of a failure message
+    /// and of a canceled wait's message.
+    /// </summary>
+    /// <param name="headline">The first line, for example <c>0 record(s) matched</c>.</param>
+    /// <param name="records">All captured records, oldest first.</param>
+    /// <param name="notes">Lines to add under a record, or <see langword="null"/>.</param>
+    /// <returns>The multi-line text.</returns>
+    internal static string WithCapturedRecords(
+        string headline, IReadOnlyList<FakeLogRecord> records, Func<FakeLogRecord, IEnumerable<string>>? notes = null)
+    {
+        StringBuilder sb = new();
+        sb.Append(headline)
+            .AppendLine()
+            .AppendLine()
+            .Append(CultureInfo.InvariantCulture, $"Captured records ({records.Count} total):")
+            .AppendLine();
+
+        AppendFailureRecords(sb, records, notes);
+        return sb.ToString();
+    }
+
+    /// <summary>
     /// Appends the records section of a failure message: the last <see cref="FailureRecordLimit"/> records of
     /// <paramref name="records"/>, in the format of
     /// <see cref="AppendCapturedRecords(StringBuilder, IReadOnlyList{FakeLogRecord}, DumpVerbosity)"/>, after one line
@@ -64,7 +97,9 @@ public static class LogAssertionRendering
     /// </summary>
     /// <param name="sb">The target string builder.</param>
     /// <param name="records">The records, oldest first.</param>
-    internal static void AppendFailureRecords(StringBuilder sb, IReadOnlyList<FakeLogRecord> records)
+    /// <param name="notes">Lines to add under a record, or <see langword="null"/>.</param>
+    internal static void AppendFailureRecords(
+        StringBuilder sb, IReadOnlyList<FakeLogRecord> records, Func<FakeLogRecord, IEnumerable<string>>? notes = null)
     {
         var start = Math.Max(0, records.Count - FailureRecordLimit);
         if (start > 0)
@@ -72,7 +107,7 @@ public static class LogAssertionRendering
             sb.Append("  (").Append(start).AppendLine(" earlier record(s) not shown)");
         }
 
-        AppendRecords(sb, records, start, DumpVerbosity.Default, withTimestamps: false);
+        AppendRecords(sb, records, start, DumpVerbosity.Default, withTimestamps: false, notes);
     }
 
     /// <summary>
@@ -86,8 +121,14 @@ public static class LogAssertionRendering
     /// <param name="start">The index of the first record to append.</param>
     /// <param name="verbosity">How much detail to render per record.</param>
     /// <param name="withTimestamps">Whether each record's line starts with its timestamp.</param>
+    /// <param name="notes">Lines to add under a record (indented like its details), or <see langword="null"/>.</param>
     internal static void AppendRecords(
-        StringBuilder sb, IReadOnlyList<FakeLogRecord> records, int start, DumpVerbosity verbosity, bool withTimestamps)
+        StringBuilder sb,
+        IReadOnlyList<FakeLogRecord> records,
+        int start,
+        DumpVerbosity verbosity,
+        bool withTimestamps,
+        Func<FakeLogRecord, IEnumerable<string>>? notes = null)
     {
         if (records.Count <= start)
         {
@@ -98,6 +139,8 @@ public static class LogAssertionRendering
         for (var i = start; i < records.Count; i++)
         {
             AppendRecord(sb, records[i], verbosity, withTimestamps);
+            foreach (var note in notes?.Invoke(records[i]) ?? [])
+                sb.Append("    ").AppendLine(note);
         }
     }
 
@@ -119,7 +162,7 @@ public static class LogAssertionRendering
         sb.Append('[').Append(LevelAbbreviation(record.Level)).Append("] ");
         if (!string.IsNullOrEmpty(record.Category))
             sb.Append(SingleLine(record.Category)).Append(": ");
-        sb.Append(SingleLine(record.Message)).AppendLine();
+        sb.Append(SingleLine(Cap(record.Message))).AppendLine();
 
         if (verbosity is DumpVerbosity.Compact)
             return;
@@ -146,9 +189,16 @@ public static class LogAssertionRendering
     /// <param name="text">The text.</param>
     /// <returns>The escaped text.</returns>
     internal static string EscapeLiteral(string text)
-        => text.Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("\"", "\\\"", StringComparison.Ordinal)
-            .Replace("\r", "\\r", StringComparison.Ordinal)
+        => EscapeLineBreaks(text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal));
+
+    /// <summary>Writes each line break that <see cref="SingleLine"/> recognizes as its C# escape (<c>\r</c>, <c>\n</c>,
+    /// <c>\f</c>, <c>\u0085</c>, <c>\u2028</c>, <c>\u2029</c>) and leaves the rest of the text as it is: for a value the
+    /// expression text shows outside quotes, such as a definition (<c>.Matching(Shipped#1 "Order {OrderId}")</c>), whose
+    /// quotes are its own.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The text on one line.</returns>
+    internal static string EscapeLineBreaks(string text)
+        => text.Replace("\r", "\\r", StringComparison.Ordinal)
             .Replace("\n", "\\n", StringComparison.Ordinal)
             .Replace("\f", "\\f", StringComparison.Ordinal)
             .Replace("\u0085", "\\u0085", StringComparison.Ordinal)
@@ -170,7 +220,7 @@ public static class LogAssertionRendering
         sb.Append("    exception: ")
             .Append(exception.GetType().Name)
             .Append(": ")
-            .Append(SingleLine(exception.Message))
+            .Append(SingleLine(Cap(exception.Message)))
             .AppendLine();
 
         if (verbosity is not DumpVerbosity.Verbose)
@@ -220,14 +270,21 @@ public static class LogAssertionRendering
             if (string.Equals(kvp.Key, OriginalFormatKey, StringComparison.Ordinal))
                 continue;
 
-            sb.Append(first ? "    props: " : ", ")
-                .Append(SingleLine(kvp.Key)).Append('=').Append(SingleLine(kvp.Value ?? "null"));
+            sb.Append(first ? "    props: " : ", ").Append(PropertyText(kvp.Key, kvp.Value));
             first = false;
         }
 
         if (!first)
             sb.AppendLine();
     }
+
+    /// <summary>Writes one structured property as <c>Key=value</c> on one line, each part capped, a missing key or value as
+    /// the word null.</summary>
+    /// <param name="key">The key, possibly missing in a pair list a caller built.</param>
+    /// <param name="value">The formatted value.</param>
+    /// <returns>The text.</returns>
+    private static string PropertyText(string? key, string? value)
+        => SingleLine(Cap(key ?? "null")) + "=" + SingleLine(Cap(value ?? "null"));
 
     private static void AppendScopes(StringBuilder sb, FakeLogRecord record)
     {
@@ -246,43 +303,124 @@ public static class LogAssertionRendering
             sb.AppendLine();
     }
 
+    /// <summary>Appends one scope as <see cref="LogFilter.ContainingAnywhere"/> reads it (see <see cref="ValueShapes"/>):
+    /// the pairs of a key/value scope as <c>Key=value</c>, a collection as <c>[a, b]</c>, a tuple as <c>(a, b)</c>, a
+    /// nested key/value value as <c>{Key=value}</c>, an empty key/value scope as <c>{}</c>, and anything else as its
+    /// invariant-culture text. The own text of a scope with pairs (the literal text of a template scope, say), which the
+    /// search also reads, is not written, so a hit the search names <c>scope</c> can be in text this line leaves
+    /// out.</summary>
+    /// <param name="sb">The target string builder.</param>
+    /// <param name="scope">The scope.</param>
     private static void AppendScope(StringBuilder sb, object? scope)
+        => sb.Append(scope is null ? "null" : SingleLine(ScopeText(scope)));
+
+    /// <summary>Returns the text of one scope for <see cref="AppendScope"/>: its pairs, its items, or its own text.</summary>
+    /// <param name="scope">The scope.</param>
+    /// <returns>The text, possibly on more than one line.</returns>
+    private static string ScopeText(object scope)
     {
-        if (scope is null)
-        {
-            sb.Append("null");
-            return;
-        }
+        HashSet<object> path = new(ReferenceEqualityComparer.Instance);
+        var pairs = ValueShapes.Pairs(scope, ScopeItemLimit, scope: true);
+        if (pairs is null)
+            return ValueShapes.HasElements(scope) ? ValueText(scope, depth: 0, path) : Cap(Display(scope));
 
-        if (TryAppendKeyValuePairs<object?>(sb, scope) || TryAppendKeyValuePairs<object>(sb, scope))
-            return;
-
-        sb.Append(SingleLine(Display(scope)));
+        return pairs.Taken.Count > 0
+            ? JoinItems(pairs.Taken.Select(pair => Cap(pair.Key) + "=" + ValueText(pair.Value, depth: 0, path)), pairs.More)
+            : EmptyPairsText(scope, pairs.More);
     }
 
-    /// <summary>The text of a value as <see cref="StringBuilder.Append(object?)"/> writes it (its
-    /// <c>ToString()</c>, nothing for a <see langword="null"/> result).</summary>
+    /// <summary>Returns the text of a key/value scope without pairs: <c>{}</c> when it is empty, <c>... (more)</c> when it
+    /// is not materialized and none of its pairs came, and its own text when it has one (a template scope without
+    /// placeholders, say).</summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="more">How many pairs were not read, or <see langword="null"/> when that is unknown.</param>
+    /// <returns>The text.</returns>
+    private static string EmptyPairsText(object scope, int? more)
+    {
+        if (ValueShapes.OwnText(scope) is not null)
+            return Cap(Display(scope));
+
+        return more is null ? "... (more)" : "{}";
+    }
+
+    /// <summary>Writes a value of a scope: a text as it is, a missing value as the word null, a key/value shape as
+    /// <c>{Key=value}</c>, a tuple as <c>(a, b)</c>, a materialized collection as <c>[a, b]</c> (at most
+    /// <see cref="ScopeItemLimit"/> elements, then <c>... (N more)</c>; up to <see cref="ValueShapes.MaxDepth"/> levels,
+    /// then <c>...</c>; a collection that contains itself as <c>...</c>), and anything else, also an enumerable that is not
+    /// materialized or that changed while it was read, as its invariant-culture text.</summary>
+    /// <param name="value">The value.</param>
+    /// <param name="depth">How many collections the value is inside.</param>
+    /// <param name="path">The collections on the path being written.</param>
+    /// <returns>The text.</returns>
+    private static string ValueText(object? value, int depth, HashSet<object> path)
+    {
+        switch (value)
+        {
+            case null:
+                return "null";
+            case string text:
+                return Cap(text);
+        }
+
+        if (!ValueShapes.HasElements(value))
+            return Cap(Display(value));
+
+        if (depth >= ValueShapes.MaxDepth || !path.Add(value))
+            return "...";
+
+        string inner;
+        if (ValueShapes.Pairs(value, ScopeItemLimit) is { } pairs)
+            inner = "{" + JoinItems(pairs.Taken.Select(pair => Cap(pair.Key) + "=" + ValueText(pair.Value, depth + 1, path)), pairs.More) + "}";
+        else if (ValueShapes.Items(value, ScopeItemLimit) is { } items)
+            inner = Wrap(value, JoinItems(items.Taken.Select(item => ValueText(item, depth + 1, path)), items.More));
+        else
+            inner = Cap(Display(value));
+        path.Remove(value);
+        return inner;
+    }
+
+    /// <summary>Returns <paramref name="text"/>, or its first <see cref="TextLimit"/> characters and how many more it has,
+    /// so one long text (a serialized payload in a scope, say) cannot make a failure message megabytes long.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The text, capped.</returns>
+    internal static string Cap(string text)
+    {
+        if (text.Length <= TextLimit)
+            return text;
+
+        // A character of two UTF-16 units (an emoji, say) that straddles the limit is left out whole.
+        var kept = char.IsHighSurrogate(text[TextLimit - 1]) ? TextLimit - 1 : TextLimit;
+        var more = text.Length - kept;
+        return string.Concat(
+            text.AsSpan(0, kept), "... (", more.ToString(CultureInfo.InvariantCulture), more is 1 ? " more character)" : " more characters)");
+    }
+
+    /// <summary>Joins written elements with <c>, </c>, and notes the ones not written.</summary>
+    /// <param name="written">The written elements.</param>
+    /// <param name="more">How many elements were not written, or <see langword="null"/> when some were not and their number
+    /// is unknown.</param>
+    /// <returns>The text.</returns>
+    private static string JoinItems(IEnumerable<string> written, int? more) => more switch
+    {
+        null => string.Join(", ", written.Append("... (more)")),
+        > 0 => string.Join(", ", written.Append("... (" + more.Value.ToString(CultureInfo.InvariantCulture) + " more)")),
+        _ => string.Join(", ", written),
+    };
+
+    /// <summary>Puts the items of a tuple in parentheses and those of a collection in brackets.</summary>
+    /// <param name="value">The tuple or collection.</param>
+    /// <param name="items">Its items, written.</param>
+    /// <returns>The text.</returns>
+    private static string Wrap(object value, string items) => value is ITuple ? "(" + items + ")" : "[" + items + "]";
+
+    /// <summary>The text of a value: an <see cref="IFormattable"/> one with the invariant culture and no format, as a
+    /// record stores a property, so a dump reads the same on every machine; any other as
+    /// <see cref="StringBuilder.Append(object?)"/> writes it (its <c>ToString()</c>). Either is empty for a
+    /// <see langword="null"/> result.</summary>
     /// <param name="value">The value.</param>
     /// <returns>The text.</returns>
-    private static string Display(object value) => new StringBuilder().Append(value).ToString();
-
-    private static bool TryAppendKeyValuePairs<TValue>(StringBuilder sb, object scope)
-    {
-        if (scope is not IEnumerable<KeyValuePair<string, TValue>> kvps)
-            return false;
-
-        var any = false;
-        foreach (var kvp in kvps)
-        {
-            if (string.Equals(kvp.Key, OriginalFormatKey, StringComparison.Ordinal))
-                continue;
-
-            if (any)
-                sb.Append(", ");
-            sb.Append(SingleLine(kvp.Key)).Append('=').Append(SingleLine(kvp.Value is null ? "null" : Display(kvp.Value)));
-            any = true;
-        }
-
-        return any;
-    }
+    internal static string Display(object value)
+        => value is IFormattable formattable
+            ? formattable.ToString(format: null, CultureInfo.InvariantCulture) ?? string.Empty
+            : new StringBuilder().Append(value).ToString();
 }

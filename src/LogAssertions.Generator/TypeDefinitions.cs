@@ -12,9 +12,20 @@ internal sealed class TypeDefinitions
     /// <param name="typeDisplay">The type, as C# displays it.</param>
     /// <param name="methods">The definitions, ordered by method name.</param>
     /// <param name="optInLocation">The location of the opt-in attribute of the type's assembly.</param>
+    /// <param name="recordsShareKeys">Whether every record of a definition carries the same keys.</param>
+    /// <param name="listsAll">Whether the class gets the <c>All</c> list.</param>
     internal TypeDefinitions(
-        string? ns, string? hintNamespace, string className, string typeDisplay, ImmutableArray<MethodDefinition> methods, LocationInfo? optInLocation)
+        string? ns,
+        string? hintNamespace,
+        string className,
+        string typeDisplay,
+        ImmutableArray<MethodDefinition> methods,
+        LocationInfo? optInLocation,
+        bool recordsShareKeys,
+        bool listsAll)
     {
+        RecordsShareKeys = recordsShareKeys;
+        ListsAll = listsAll;
         OptInLocation = optInLocation;
         Namespace = ns;
         HintNamespace = hintNamespace;
@@ -40,4 +51,13 @@ internal sealed class TypeDefinitions
 
     /// <summary>The location of the opt-in attribute of the type's assembly, for its diagnostics.</summary>
     internal LocationInfo? OptInLocation { get; }
+
+    /// <summary>Whether every record of a definition carries the same keys: false for a product compiled by the logging
+    /// generator of Microsoft.Extensions.Telemetry, which can leave out a <c>[LogProperties]</c> property that is
+    /// <see langword="null"/>, so the records of one method can carry different keys.</summary>
+    internal bool RecordsShareKeys { get; }
+
+    /// <summary>Whether the class gets the <c>All</c> list of its definitions: not when a method is named <c>All</c>
+    /// (LOGA005).</summary>
+    internal bool ListsAll { get; }
 }

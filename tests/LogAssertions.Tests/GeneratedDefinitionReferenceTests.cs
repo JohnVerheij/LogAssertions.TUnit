@@ -170,6 +170,80 @@ internal sealed class GeneratedDefinitionReferenceTests
         await Assert.That(collector.CountMatching(LogFilter.Matching(reference.Generated))).IsEqualTo(1);
     }
 
+    /// <summary>Verifies which definitions have records that share their keys, against both of Microsoft's logging
+    /// generators: those of the runtime fixture (Microsoft.Extensions.Logging.Abstractions) do, generated and captured;
+    /// those of the extensions fixture (Microsoft.Extensions.Telemetry, whose records of one method can carry different
+    /// keys) do not, generated (the generator reads the product's references) or captured (the capture reads the state
+    /// type the method logs).</summary>
+    /// <param name="reference">The fixture method.</param>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    [Test]
+    [MethodDataSource(nameof(RuntimeCases))]
+    [MethodDataSource(nameof(ExtensionsCases))]
+    public async Task RecordsShareKeysFollowsTheGeneratorAsync(ReferenceCase reference, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var runtime = reference.Name.StartsWith("Runtime/", StringComparison.Ordinal);
+
+        await Assert.That(reference.Generated.RecordsShareKeys).IsEqualTo(runtime);
+        await Assert.That(LogDefinition.Capture(reference.Invoke).RecordsShareKeys).IsEqualTo(runtime);
+    }
+
+    /// <summary>Verifies the <c>All</c> list of a generated class: every definition of the class, in field order (method
+    /// name, ordinal), and so the contract baseline of the type in one call.</summary>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    [Test]
+    public async Task AllListsEveryDefinitionInFieldOrderAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        LogDefinition[] expected =
+        [
+            Rt.FixtureLogMessagesLogDefinitions.AtDefine,
+            Rt.FixtureLogMessagesLogDefinitions.AtDynamic,
+            Rt.FixtureLogMessagesLogDefinitions.BackslashEventName,
+            Rt.FixtureLogMessagesLogDefinitions.BackslashEventNameDerived,
+            Rt.FixtureLogMessagesLogDefinitions.Backslashes,
+            Rt.FixtureLogMessagesLogDefinitions.CaseAndEscapedCharacters,
+            Rt.FixtureLogMessagesLogDefinitions.ConstructorArguments,
+            Rt.FixtureLogMessagesLogDefinitions.DerivedFromEventName,
+            Rt.FixtureLogMessagesLogDefinitions.DerivedFromMethodName,
+            Rt.FixtureLogMessagesLogDefinitions.EmptyEventName,
+            Rt.FixtureLogMessagesLogDefinitions.EmptyMessage,
+            Rt.FixtureLogMessagesLogDefinitions.EventIdAndEventName,
+            Rt.FixtureLogMessagesLogDefinitions.ExceptionInTemplate,
+            Rt.FixtureLogMessagesLogDefinitions.FormatAlignmentAndEscapes,
+            Rt.FixtureLogMessagesLogDefinitions.LevelAndMessageConstructor,
+            Rt.FixtureLogMessagesLogDefinitions.LevelInTemplate,
+            Rt.FixtureLogMessagesLogDefinitions.LevelParameter,
+            Rt.FixtureLogMessagesLogDefinitions.LevelValueParameter,
+            Rt.FixtureLogMessagesLogDefinitions.LoggerInTemplate,
+            Rt.FixtureLogMessagesLogDefinitions.NamedArguments,
+            Rt.FixtureLogMessagesLogDefinitions.NoMessage,
+            Rt.FixtureLogMessagesLogDefinitions.NoMessageWithParameter,
+            Rt.FixtureLogMessagesLogDefinitions.NoPlaceholders,
+            Rt.FixtureLogMessagesLogDefinitions.QuotedEventName,
+            Rt.FixtureLogMessagesLogDefinitions.RepeatedAtPlaceholder,
+            Rt.FixtureLogMessagesLogDefinitions.SevenPlaceholders,
+            Rt.FixtureLogMessagesLogDefinitions.TwoUnusedParameters,
+            Rt.FixtureLogMessagesLogDefinitions.UnusedParameter,
+            Rt.FixtureLogMessagesLogDefinitions.VerbatimParameters,
+            Rt.FixtureLogMessagesLogDefinitions.WhitespaceEventName,
+            Rt.FixtureLogMessagesLogDefinitions.WithException,
+            Rt.FixtureLogMessagesLogDefinitions.async,
+        ];
+
+        var all = Rt.FixtureLogMessagesLogDefinitions.All;
+        await Assert.That(all.Count).IsEqualTo(expected.Length);
+        for (var i = 0; i < expected.Length; i++)
+        {
+            await Assert.That(all[i]).IsSameReferenceAs(expected[i]);
+        }
+
+        await Assert.That(LogContractRenderer.Render(all)).IsEqualTo(LogContractRenderer.Render(expected));
+        await Assert.That(Rt.FixtureLogMessages_NestedLogDefinitions.All.Count).IsEqualTo(1);
+        await Assert.That(Rt.FixtureLogMessages_NestedLogDefinitions.All[0]).IsSameReferenceAs(Rt.FixtureLogMessages_NestedLogDefinitions.InNestedType);
+    }
+
     /// <summary>Verifies the documented limit of <c>[TagName]</c> under the generator of Microsoft.Extensions.Telemetry:
     /// the attribute is not compiled into the product, so the generated placeholder names keep the parameter names, while
     /// the identity still matches the record.</summary>

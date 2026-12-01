@@ -10,6 +10,9 @@ namespace LogAssertions.Generator;
 /// <summary>Finds the <c>[LoggerMessage]</c> methods of the opted-in assemblies and builds the generation result.</summary>
 internal static class DefinitionScanner
 {
+    /// <summary>The name of the list of every definition of a generated class.</summary>
+    internal const string AllListName = "All";
+
     /// <summary>The namespace of the opt-in attribute and of the generated code's types.</summary>
     private const string LogAssertionsNamespace = "LogAssertions";
 
@@ -82,6 +85,11 @@ internal static class DefinitionScanner
             else
             {
                 sources.Add(new GeneratedSource(HintName(type, hintNames), SourceWriter.Write(type)));
+                if (!type.ListsAll)
+                {
+                    diagnostics.Add(new DiagnosticInfo(
+                        GeneratorDiagnostics.AllListTaken.Id, type.OptInLocation, type.TypeDisplay, type.ClassName));
+                }
             }
         }
 
@@ -198,8 +206,9 @@ internal static class DefinitionScanner
     }
 
     /// <summary>Adds the definitions of one type, leaving out methods that share a name (LOGA002) and a method named like
-    /// the generated class (LOGA004). The type is added even when no method is left, so the assembly does not count as
-    /// one without visible methods.</summary>
+    /// the generated class (LOGA004), and the <c>All</c> list when a method is named <c>All</c> (reported as LOGA005 when the
+    /// class is written). The type is added even when no method is left, so the assembly does not count as one without
+    /// visible methods.</summary>
     /// <param name="type">The type.</param>
     /// <param name="methods">Its definitions.</param>
     /// <param name="scan">The scan of the type's assembly.</param>
@@ -207,6 +216,31 @@ internal static class DefinitionScanner
     {
         var display = type.ToDisplayString();
         var className = ClassName(type);
+        var unique = UniqueMethods(methods, display, className, scan);
+
+        string? ns = null;
+        string? hintNamespace = null;
+        if (type.ContainingNamespace is { IsGlobalNamespace: false } containing)
+        {
+            ns = containing.ToDisplayString(NamespaceFormat);
+            hintNamespace = PlainName(containing);
+        }
+
+        var listsAll = !unique.Any(static method => string.Equals(method.MethodName, AllListName, StringComparison.Ordinal));
+        scan.Found.Add(new TypeDefinitions(
+            ns, hintNamespace, className, display, unique, scan.Location, !scan.Product.Telemetry, listsAll));
+    }
+
+    /// <summary>Returns the methods of a type that get a definition, ordered by name: not two methods that share a name
+    /// (LOGA002), nor a method named like the generated class (LOGA004).</summary>
+    /// <param name="methods">The definitions of the type's methods.</param>
+    /// <param name="display">The type, as C# displays it.</param>
+    /// <param name="className">The generated class name.</param>
+    /// <param name="scan">The scan of the type's assembly, which receives the diagnostics.</param>
+    /// <returns>The definitions to generate.</returns>
+    private static ImmutableArray<MethodDefinition> UniqueMethods(
+        List<MethodDefinition> methods, string display, string className, AssemblyScan scan)
+    {
         var unique = ImmutableArray.CreateBuilder<MethodDefinition>();
         foreach (var group in methods
             .GroupBy(static m => m.MethodName, StringComparer.Ordinal)
@@ -220,15 +254,7 @@ internal static class DefinitionScanner
                 unique.Add(group.First());
         }
 
-        string? ns = null;
-        string? hintNamespace = null;
-        if (type.ContainingNamespace is { IsGlobalNamespace: false } containing)
-        {
-            ns = containing.ToDisplayString(NamespaceFormat);
-            hintNamespace = PlainName(containing);
-        }
-
-        scan.Found.Add(new TypeDefinitions(ns, hintNamespace, className, display, unique.ToImmutable(), scan.Location));
+        return unique.ToImmutable();
     }
 
     /// <summary>Reads the definition of a method from its <c>[LoggerMessage]</c> attribute, constructor arguments and

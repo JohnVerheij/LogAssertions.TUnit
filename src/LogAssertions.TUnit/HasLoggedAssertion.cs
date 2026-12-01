@@ -190,7 +190,7 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
         return Task.FromResult(RememberFailure(Decide(metadata)));
     }
 
-    /// <summary>Checks the source, then evaluates the collector.</summary>
+    /// <summary>Checks the source and the chain's property keys, then evaluates the collector.</summary>
     /// <param name="metadata">The evaluation of the assertion source.</param>
     /// <returns>The outcome.</returns>
     private AssertionResult Decide(EvaluationMetadata<FakeLogCollector> metadata)
@@ -198,16 +198,22 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
         if (metadata.Exception is not null)
             return AssertionResult.Failed($"threw {metadata.Exception.GetType().Name}", metadata.Exception);
 
-        return metadata.Value is { } collector ? Evaluate(collector) : AssertionResult.Failed("collector was null");
+        if (metadata.Value is not { } collector)
+            return AssertionResult.Failed("collector was null");
+
+        var snapshot = collector.GetSnapshot();
+        return DescribeUnreachableKey(snapshot) is { } unreachable
+            ? AssertionResult.Failed(unreachable)
+            : Evaluate(collector, snapshot);
     }
 
     /// <summary>Evaluates the count, the capture floor, and the spacing against the collector's records. The matches
     /// are kept for <see cref="GetMatch"/> and <see cref="GetMatches"/> only when the assertion passes.</summary>
     /// <param name="collector">The collector under assertion.</param>
+    /// <param name="snapshot">The collector's records.</param>
     /// <returns>The outcome.</returns>
-    private AssertionResult Evaluate(FakeLogCollector collector)
+    private AssertionResult Evaluate(FakeLogCollector collector, IReadOnlyList<FakeLogRecord> snapshot)
     {
-        var snapshot = collector.GetSnapshot();
         var matches = GetMatches(snapshot);
 
         if (!_count.IsSatisfiedBy(matches.Count))
@@ -215,7 +221,7 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
             var headline = string.Create(CultureInfo.InvariantCulture, $"{matches.Count} record(s) matched");
             if (matches.Count < _count.Min && TryDescribeUncapturedFloor(collector, out var floorNote))
                 headline += ": " + floorNote;
-            return AssertionResult.Failed(BuildFailureMessage(headline, snapshot));
+            return AssertionResult.Failed(BuildMatchesFailureMessage(headline, matches, snapshot));
         }
 
         // A count that admits zero is an absence check, vacuous when the floor filtered out every level it targets.
@@ -223,7 +229,7 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
             return AssertionResult.Failed(vacuous);
 
         if (_minimumGap is { } interval && DescribeTooClose(matches, interval) is { } tooClose)
-            return AssertionResult.Failed(BuildFailureMessage(tooClose, snapshot));
+            return AssertionResult.Failed(BuildChainFailureMessage(tooClose, snapshot));
 
         _capturedMatches = matches;
         return AssertionResult.Passed;

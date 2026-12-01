@@ -20,9 +20,9 @@ internal sealed class HasLoggedRateAndFloorTests
 
     /// <summary>The vacuous-floor message for a chain at Debug against an Information floor, word for word.</summary>
     private const string VacuousBelowInformation =
-        "this assertion only matches records at level Debug or below, but the collector's capture floor is Information, "
+        "this assertion only matches records at level Debug or below, while the collector's capture floor is Information, "
         + "so records below Information were never captured and the check is vacuously true. "
-        + "Lower the floor (LogCollectorBuilder.Create with a lower minimumLevel) or assert at a captured level.";
+        + "Lower the capture floor (the minimum level passed to LogCollectorBuilder.Create, CreateTeed, AddFakeLogging or AddTeedFakeLogging) or assert at a captured level.";
 
     // --- AtMostOncePer ---
 
@@ -222,7 +222,7 @@ internal sealed class HasLoggedRateAndFloorTests
         var exception = await CatchAsync(run);
 
         await Assert.That(exception!.Message).Contains(
-            "0 record(s) matched: this assertion only matches records at level Debug or below, but the collector's capture floor is Information, so no such record was captured.",
+            "0 record(s) matched: this assertion only matches records at level Debug or below, while the collector's capture floor is Information, so no such record was captured.",
             StringComparison.Ordinal);
     }
 

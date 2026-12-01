@@ -75,6 +75,13 @@ internal sealed class LogDefinitionGeneratorTests
                         global::Microsoft.Extensions.Logging.LogLevel.None,
                         "In the global namespace {Value}",
                         new string[] { "Value" });
+
+                /// <summary>Every definition of this class, in field order.</summary>
+                public static readonly global::System.Collections.Generic.IReadOnlyList<global::LogAssertions.LogDefinition> All =
+                    global::System.Array.AsReadOnly(new global::LogAssertions.LogDefinition[]
+                    {
+                        @event,
+                    });
             }
 
             """.ReplaceLineEndings("\n"));
@@ -124,6 +131,15 @@ internal sealed class LogDefinitionGeneratorTests
                             global::Microsoft.Extensions.Logging.LogLevel.Information,
                             "Shipped <{OrderId}> & done",
                             new string[] { "OrderId" });
+
+                    /// <summary>Every definition of this class, in field order.</summary>
+                    public static readonly global::System.Collections.Generic.IReadOnlyList<global::LogAssertions.LogDefinition> All =
+                        global::System.Array.AsReadOnly(new global::LogAssertions.LogDefinition[]
+                        {
+                            Nulls,
+                            OutOfRange,
+                            Shipped,
+                        });
                 }
             }
 
@@ -827,6 +843,112 @@ internal sealed class LogDefinitionGeneratorTests
             ]);
     }
 
+    /// <summary>Verifies LOGA005 for a method named <c>All</c>: its definition is generated, the class gets no <c>All</c>
+    /// list, and the other types of the assembly keep theirs.</summary>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    [Test]
+    public async Task MethodNamedAllReportsLoga005Async(CancellationToken cancellationToken)
+    {
+        var product = GeneratorHarness.Product(
+            "Listed",
+            """
+            using Microsoft.Extensions.Logging;
+
+            namespace Shop
+            {
+                public static class SweepLog
+                {
+                    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Everything swept")]
+                    public static void All(ILogger logger) { }
+
+                    [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "One swept")]
+                    public static void One(ILogger logger) { }
+                }
+
+                public static class CartLog
+                {
+                    [LoggerMessage(EventId = 3, Level = LogLevel.Information, Message = "Cart")]
+                    public static void Cart(ILogger logger) { }
+                }
+            }
+            """);
+        var run = GeneratorHarness.Run(
+            GeneratorHarness.Consumer("[assembly: LogAssertions.GenerateLogDefinitions(typeof(Shop.SweepLog))]", product),
+            cancellationToken);
+
+        await Assert.That(run.Errors).IsEmpty();
+        await Assert.That(run.GeneratedWarnings).IsEmpty();
+        await Assert.That(run.Sources["Shop.SweepLogLogDefinitions.g.cs"])
+            .Contains("public static readonly global::LogAssertions.LogDefinition All =", StringComparison.Ordinal);
+        await Assert.That(run.Sources["Shop.SweepLogLogDefinitions.g.cs"]).DoesNotContain("IReadOnlyList", StringComparison.Ordinal);
+        await Assert.That(run.Sources["Shop.CartLogLogDefinitions.g.cs"]).Contains("IReadOnlyList", StringComparison.Ordinal);
+        await Assert.That(run.Diagnostics.Select(static d => d.Id)).IsEquivalentTo(["LOGA005"]);
+        await Assert.That(run.Diagnostics[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .IsEqualTo("Type 'Shop.SweepLog' has a [LoggerMessage] method named 'All', so its generated class 'SweepLogLogDefinitions' has no All list");
+        await Assert.That(run.Diagnostics[0].Severity).IsEqualTo(DiagnosticSeverity.Info);
+    }
+
+    /// <summary>Verifies LOGA005 is not reported for a class that LOGA003 or LOGA004 drops: no class, so no missing
+    /// list.</summary>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    [Test]
+    public async Task DroppedClassReportsNoLoga005Async(CancellationToken cancellationToken)
+    {
+        var first = GeneratorHarness.Product(
+            "First",
+            """
+            using Microsoft.Extensions.Logging;
+
+            namespace Shop
+            {
+                public static class SweepLog
+                {
+                    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Everything swept")]
+                    public static void All(ILogger logger) { }
+                }
+
+                public static class TakenLog
+                {
+                    [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Taken")]
+                    public static void All(ILogger logger) { }
+                }
+            }
+            """);
+        var second = GeneratorHarness.Product(
+            "Second",
+            """
+            using Microsoft.Extensions.Logging;
+
+            namespace Shop
+            {
+                public static class SweepLog
+                {
+                    [LoggerMessage(EventId = 3, Level = LogLevel.Information, Message = "Swept again")]
+                    public static void All(ILogger logger) { }
+                }
+            }
+            """);
+        var run = GeneratorHarness.Run(
+            GeneratorHarness.Consumer(
+                """
+                extern alias first;
+                extern alias second;
+                [assembly: LogAssertions.GenerateLogDefinitions(typeof(first::Shop.TakenLog))]
+                [assembly: LogAssertions.GenerateLogDefinitions(typeof(second::Shop.SweepLog))]
+
+                namespace Shop
+                {
+                    internal static class TakenLogLogDefinitions;
+                }
+                """,
+                first.WithAliases(["first"]),
+                second.WithAliases(["second"])),
+            cancellationToken);
+
+        await Assert.That(run.Sources).IsEmpty();
+        await Assert.That(run.Diagnostics.Select(static d => d.Id)).IsEquivalentTo(["LOGA003", "LOGA004"]);
+    }
+
     /// <summary>Verifies LOGA004 for a class name a namespace already has, in the consumer or in the product: a class and a
     /// namespace cannot share a full name. The other classes are generated.</summary>
     /// <param name="cancellationToken">The test cancellation token.</param>
@@ -1027,6 +1149,8 @@ internal sealed class LogDefinitionGeneratorTests
             .Contains("new string[] { \"noted\", \"unused\", \"B\", \"A\" }", StringComparison.Ordinal);
         await Assert.That(run.Sources["TeleLogLogDefinitions.g.cs"])
             .Contains("\"First { A } then {B}\\\\t\"", StringComparison.Ordinal);
+        await Assert.That(run.Sources["TeleLogLogDefinitions.g.cs"])
+            .Contains("new string[] { \"noted\", \"unused\", \"B\", \"A\" },\n            false);", StringComparison.Ordinal);
     }
 
     /// <summary>Verifies the visibility rule: internal (through <c>InternalsVisibleTo</c>) and protected methods get a

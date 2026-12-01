@@ -1,0 +1,166 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.Extensions.Logging.Testing;
+
+namespace LogAssertions;
+
+/// <summary>
+/// Reads a value from the scopes of a captured record, for an assertion on the value itself, typically on the record that
+/// <c>GetMatch()</c> returns: a JSON payload logged in a scope, compared as JSON by a JSON assertion, or any value that a
+/// filter can only accept or refuse without saying where it differs.
+/// </summary>
+public static class FakeLogRecordScopeExtensions
+{
+    /// <summary>The most scope keys a <see cref="KeyNotFoundException"/> names.</summary>
+    private const int KeyLimit = LogAssertionRendering.ScopeItemLimit;
+
+    /// <summary>
+    /// Returns the value under <paramref name="key"/> in the scopes of <paramref name="record"/>, from the innermost scope
+    /// that carries the key, as <typeparamref name="T"/>.
+    /// </summary>
+    /// <typeparam name="T">The type of the value, such as <see cref="string"/> for a JSON payload, or
+    /// <see cref="object"/> for any value.</typeparam>
+    /// <param name="record">The record.</param>
+    /// <param name="key">The scope-property key, compared ordinally.</param>
+    /// <returns>The value, or <see langword="null"/> when the scope holds <see langword="null"/> under the key.</returns>
+    /// <remarks>
+    /// The scopes read are those <see cref="LogFilter.WithScopeProperty(string)"/> reads: each scope that is an
+    /// <c>IEnumerable&lt;KeyValuePair&lt;string, object?&gt;&gt;</c>, such as a <c>Dictionary&lt;string, object?&gt;</c>
+    /// or a scope created from a message template. Where that filter accepts any scope that carries the key, this method
+    /// takes one value: the innermost scope that carries the key, begun last, gives it, and within one scope the first
+    /// pair with the key. The value is the object the scope holds, not a text, as a <c>FakeLogger</c> keeps each scope by
+    /// reference. A scope that is not materialized, which can be endless, is read up to 1,000,000 pairs. Unlike
+    /// <c>FakeLogRecord.GetStructuredStateValue</c>, which returns <see langword="null"/> for a key the state does not
+    /// carry, a missing key throws, so a typo does not read as a logged <see langword="null"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="record"/> or <paramref name="key"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="KeyNotFoundException">No scope of the record carries the key; the message names the keys the
+    /// scopes do carry.</exception>
+    /// <exception cref="InvalidCastException">The value is not a <typeparamref name="T"/>, or is <see langword="null"/>
+    /// and <typeparamref name="T"/> cannot hold it.</exception>
+    /// <exception cref="InvalidOperationException">A scope that is not materialized did not end within 1,000,000 pairs
+    /// before a scope that carries the key was found, inner scopes first, so the rest of it could hold the key and its
+    /// value would be the one to return.</exception>
+    public static T? GetScopeValue<T>(this FakeLogRecord record, string key)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(key);
+
+        List<string> keys = [];
+        var pairScopes = 0;
+        for (var i = record.Scopes.Count - 1; i >= 0; i--)
+        {
+            if (record.Scopes[i] is not IEnumerable<KeyValuePair<string, object?>> pairs)
+                continue;
+
+            pairScopes++;
+
+            var (found, value) = Find(record.Scopes[i]!, pairs, key, keys);
+            if (found is true)
+                return As<T>(key, value);
+
+            if (found is null)
+            {
+                var shown = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key));
+                throw ValueShapes.Unending("GetScopeValue found no pair with the key \"" + shown + "\" in", record.Scopes[i]!, "it cannot tell whether the rest holds one");
+            }
+        }
+
+        throw new KeyNotFoundException(Missing(key, keys, pairScopes));
+    }
+
+    /// <summary>Looks for <paramref name="key"/> in the pairs of one scope, noting the other keys it reads; a scope that
+    /// is not materialized is read up to <see cref="ValueShapes.LazyPairLimit"/> pairs.</summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="pairs">The scope's pairs.</param>
+    /// <param name="key">The key.</param>
+    /// <param name="keys">Receives the distinct keys read, each capped, up to <see cref="KeyLimit"/> and one more.</param>
+    /// <returns><see langword="true"/> and the value when the scope carries the key, <see langword="false"/> when it
+    /// ended without it, and <see langword="null"/> when it is not materialized and did not end within the limit.</returns>
+    private static (bool? Found, object? Value) Find(object scope, IEnumerable<KeyValuePair<string, object?>> pairs, string key, List<string> keys)
+    {
+        var materialized = ValueShapes.HasElements(scope);
+        var read = 0;
+        foreach (var pair in pairs)
+        {
+            if (!materialized && read == ValueShapes.LazyPairLimit)
+                return (null, null);
+
+            read++;
+            if (string.Equals(pair.Key, key, StringComparison.Ordinal))
+                return (true, pair.Value);
+
+            if (keys.Count > KeyLimit)
+                continue;
+
+            var name = LogAssertionRendering.Cap(pair.Key ?? "null");
+            if (!keys.Contains(name))
+                keys.Add(name);
+        }
+
+        return (false, null);
+    }
+
+    /// <summary>Returns <paramref name="value"/> as <typeparamref name="T"/>.</summary>
+    /// <typeparam name="T">The type asked for.</typeparam>
+    /// <param name="key">The key, for the message.</param>
+    /// <param name="value">The value.</param>
+    /// <returns>The value.</returns>
+    /// <exception cref="InvalidCastException">The value is not a <typeparamref name="T"/>, or is <see langword="null"/>
+    /// and <typeparamref name="T"/> cannot hold it.</exception>
+    private static T? As<T>(string key, object? value)
+    {
+        if (value is T typed)
+            return typed;
+
+        var held = value?.GetType();
+        if (held is null && default(T) is null)
+            return default;
+
+        var shown = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key));
+        var asked = TypeName(typeof(T));
+        throw new InvalidCastException(held is null
+            ? "The scope value under \"" + shown + "\" is null, which " + asked + " cannot hold."
+            : "The scope value under \"" + shown + "\" is of type " + TypeName(held) + ", not the " + asked + " asked for.");
+    }
+
+    /// <summary>Returns the name of <paramref name="type"/> as C# writes it: <c>Int32?</c> for a nullable value type,
+    /// <c>List&lt;Int32&gt;</c> for a generic type.</summary>
+    /// <param name="type">The type.</param>
+    /// <returns>The name.</returns>
+    private static string TypeName(Type type)
+    {
+        if (Nullable.GetUnderlyingType(type) is { } underlying)
+            return TypeName(underlying) + "?";
+
+        if (!type.IsGenericType)
+            return type.Name;
+
+        var arguments = type.GetGenericArguments();
+        var names = new string[arguments.Length];
+        for (var i = 0; i < arguments.Length; i++)
+            names[i] = TypeName(arguments[i]);
+        return type.Name.Split('`')[0] + "<" + string.Join(", ", names) + ">";
+    }
+
+    /// <summary>Returns the message for a key that no scope carries, with the keys the scopes do carry.</summary>
+    /// <param name="key">The key.</param>
+    /// <param name="keys">The keys read.</param>
+    /// <param name="pairScopes">How many scopes are sequences of pairs.</param>
+    /// <returns>The message.</returns>
+    private static string Missing(string key, List<string> keys, int pairScopes)
+    {
+        var shown = "\"" + LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key)) + "\"";
+        if (pairScopes is 0)
+            return "No scope of the record carries the key " + shown + ": no scope of it is a sequence of KeyValuePair<string, object?> pairs.";
+
+        if (keys.Count is 0)
+            return "No scope of the record carries the key " + shown + ": its scopes of KeyValuePair<string, object?> pairs are empty.";
+
+        var listed = keys.Count > KeyLimit
+            ? string.Join(", ", keys.GetRange(0, KeyLimit)) + ", ... (more)"
+            : string.Join(", ", keys);
+        return "No scope of the record carries the key " + shown + "; the scopes carry: " + LogAssertionRendering.SingleLine(listed) + ".";
+    }
+}

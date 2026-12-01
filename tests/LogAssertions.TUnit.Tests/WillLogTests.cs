@@ -177,7 +177,7 @@ internal sealed class WillLogTests
             await Assert.That(capture.Collector).WillLog(Bound, cancellationToken).AtLevel(LogLevel.Debug));
 
         await Assert.That(exception!.Message).Contains(
-            "this assertion only matches records at level Debug or below, but the collector's capture floor is Information, so no such record was captured.",
+            "this assertion only matches records at level Debug or below, while the collector's capture floor is Information, so no such record was captured.",
             StringComparison.Ordinal);
     }
 
