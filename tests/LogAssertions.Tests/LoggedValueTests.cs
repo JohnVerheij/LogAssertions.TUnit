@@ -23,6 +23,14 @@ internal sealed class LoggedValueTests
     /// <summary>A moment with milliseconds, as <c>TimeProvider.GetUtcNow()</c> gives one.</summary>
     private static readonly DateTimeOffset Moment = new(2026, 11, 30, 14, 5, 6, 123, TimeSpan.Zero);
 
+    /// <summary>Logs a moment with the format <c>O</c> in the template.</summary>
+    private static readonly Action<ILogger, DateTimeOffset, Exception?> LogFormatted =
+        LoggerMessage.Define<DateTimeOffset>(LogLevel.Information, new EventId(1, "Formatted"), "At {At:O}");
+
+    /// <summary>Logs a moment as a text the caller wrote.</summary>
+    private static readonly Action<ILogger, string, Exception?> LogText =
+        LoggerMessage.Define<string>(LogLevel.Information, new EventId(2, "Text"), "At {At}");
+
     /// <summary>Logs one record with the property <c>V</c> set to <paramref name="value"/>, as <c>FakeLogger</c> stores
     /// it, and returns the record.</summary>
     /// <param name="value">The value.</param>
@@ -44,6 +52,26 @@ internal sealed class LoggedValueTests
     private static bool Matches<T>(object? logged, T expected)
         where T : IParsable<T>
         => LogFilter.WithProperty("V", expected).Matches(Logged(logged));
+
+    /// <summary>A format in the template, such as <c>{At:O}</c>, formats the message, not the stored value: the record
+    /// keeps the moment without its fraction of a second. Logging the value as the text that keeps it, and comparing that
+    /// text, pins the full value.</summary>
+    [Test]
+    public async Task TemplateFormat_FormatsTheMessageNotTheStoredValue(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector);
+        var full = Moment.ToString("O", CultureInfo.InvariantCulture);
+        LogFormatted(logger, Moment, null);
+        LogText(logger, full, null);
+        var formatted = collector.GetSnapshot()[0];
+
+        await Assert.That(formatted.Message).IsEqualTo("At " + full);
+        await Assert.That(formatted.GetStructuredStateValue("At")).IsEqualTo("11/30/2026 14:05:06 +00:00");
+        await Assert.That(LogFilter.WithProperty("At", full).Matches(formatted)).IsFalse();
+        await Assert.That(LogFilter.WithProperty("At", full).Matches(collector.LatestRecord)).IsTrue();
+    }
 
     /// <summary>The lossy types: the record keeps no fraction of a second, no kind, no seconds of a time of day, and a
     /// value equal at that precision matches; a value outside it does not.</summary>

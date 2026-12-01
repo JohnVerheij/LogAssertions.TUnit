@@ -19,8 +19,15 @@ internal sealed class RecordText
     /// <summary>The string comparison.</summary>
     private readonly StringComparison _comparison;
 
-    /// <summary>Where the substring was found, or <see langword="null"/> when the search stops at the first hit.</summary>
+    /// <summary>The most locations <see cref="Locate"/> names; it says how many more there are.</summary>
+    private const int LocationLimit = LogAssertionRendering.ScopeItemLimit;
+
+    /// <summary>Where the substring was found, the first <see cref="LocationLimit"/> places, or <see langword="null"/> when
+    /// the search stops at the first hit.</summary>
     private readonly List<string>? _locations;
+
+    /// <summary>Every distinct place where the substring was found, also those past <see cref="LocationLimit"/>.</summary>
+    private readonly HashSet<string> _noted = new(StringComparer.Ordinal);
 
     /// <summary>The collections on the path being searched, so a collection that contains itself ends that path; the same
     /// collection under another key is searched again.</summary>
@@ -55,7 +62,8 @@ internal sealed class RecordText
 
     /// <summary>Returns where <paramref name="substring"/> occurs in <paramref name="record"/>: <c>message</c>,
     /// <c>property Key</c>, <c>scope value Key</c>, <c>scope item</c>, <c>scope</c>, <c>exception Type</c>, or
-    /// <c>exception Type (inner, depth N)</c>, each once, in the order of the search.</summary>
+    /// <c>exception Type (inner, depth N)</c>, each once, in the order of the search: the first
+    /// <see cref="LocationLimit"/>, then <c>... (N more)</c>.</summary>
     /// <param name="record">The record.</param>
     /// <param name="substring">The substring to look for.</param>
     /// <param name="comparison">The string comparison.</param>
@@ -63,7 +71,11 @@ internal sealed class RecordText
     internal static IReadOnlyList<string> Locate(FakeLogRecord record, string substring, StringComparison comparison)
     {
         List<string> locations = [];
-        _ = new RecordText(substring, comparison, locations).Search(record);
+        var search = new RecordText(substring, comparison, locations);
+        _ = search.Search(record);
+        var more = search._noted.Count - locations.Count;
+        if (more > 0)
+            locations.Add("... (" + more.ToString(CultureInfo.InvariantCulture) + " more)");
         return locations;
     }
 
@@ -122,16 +134,45 @@ internal sealed class RecordText
     /// <param name="scope">The scope, not a text.</param>
     private void SearchScopeContents(object scope)
     {
-        if (ValueShapes.Pairs(scope, scope: true) is { } pairs)
-        {
-            foreach (var pair in pairs.Taken.TakeWhile(_ => !Done))
-                SearchValue(pair.Value, "scope value", pair.Key, depth: 0);
-        }
+        if (ValueShapes.PairSequence(scope, scope: true) is { } pairs)
+            SearchScopePairs(pairs, materialized: ValueShapes.HasElements(scope));
         else if (ValueShapes.Items(scope) is { } items && _path.Add(scope))
         {
             foreach (var item in items.Taken.TakeWhile(_ => !Done))
                 SearchValue(item, "scope item", name: null, depth: 1);
             _path.Remove(scope);
+        }
+    }
+
+    /// <summary>Searches the values of a scope's pairs, reading one pair at a time, so a long or endless sequence of pairs
+    /// is never held in memory. The reading stops at the first hit; when every location is noted, it goes on through a
+    /// materialized scope, but stops a scope that is not materialized (it could be endless) at its own first hit. A reading
+    /// that throws <see cref="InvalidOperationException"/>, as a collection changed while it is read does, ends there;
+    /// hits before it count.</summary>
+    /// <param name="pairs">The pairs, as <see cref="ValueShapes.PairSequence"/> reads them.</param>
+    /// <param name="materialized">Whether the scope is a materialized collection.</param>
+    private void SearchScopePairs(IEnumerable<KeyValuePair<string, object?>> pairs, bool materialized)
+    {
+        var hitsBefore = _hits;
+        using var reader = pairs.GetEnumerator();
+        while (!Done && (materialized || _hits == hitsBefore) && TryMoveNext(reader))
+            SearchValue(reader.Current.Value, "scope value", reader.Current.Key, depth: 0);
+    }
+
+    /// <summary>Moves <paramref name="reader"/> to the next element; <see langword="false"/> at the end, or when the
+    /// enumeration throws <see cref="InvalidOperationException"/>.</summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <param name="reader">The enumerator.</param>
+    /// <returns><see langword="true"/> when there is a next element.</returns>
+    private static bool TryMoveNext<T>(IEnumerator<T> reader)
+    {
+        try
+        {
+            return reader.MoveNext();
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
         }
     }
 
@@ -200,8 +241,8 @@ internal sealed class RecordText
         if (_locations is null)
             return;
 
-        var location = name is null ? kind : kind + " " + LogAssertionRendering.SingleLine(name);
-        if (!_locations.Contains(location, StringComparer.Ordinal))
+        var location = name is null ? kind : kind + " " + LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(name));
+        if (_noted.Add(location) && _locations.Count < LocationLimit)
             _locations.Add(location);
     }
 
@@ -210,6 +251,6 @@ internal sealed class RecordText
     /// <param name="value">The value.</param>
     /// <returns>The nested values, or <see langword="null"/>.</returns>
     private static IEnumerable<object?>? Nested(object value)
-        => ValueShapes.Pairs(value)?.Taken.Select(static pair => pair.Value) ?? ValueShapes.Items(value)?.Taken;
+        => ValueShapes.Pairs(value, int.MaxValue)?.Taken.Select(static pair => pair.Value) ?? ValueShapes.Items(value)?.Taken;
 
 }

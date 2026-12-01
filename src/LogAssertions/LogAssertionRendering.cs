@@ -401,12 +401,12 @@ public static class LogAssertionRendering
 
     /// <summary>The text of a value: an <see cref="IFormattable"/> one with the invariant culture and no format, as a
     /// record stores a property, so a dump reads the same on every machine; any other as
-    /// <see cref="StringBuilder.Append(object?)"/> writes it (its <c>ToString()</c>, nothing for a <see langword="null"/>
-    /// result).</summary>
+    /// <see cref="StringBuilder.Append(object?)"/> writes it (its <c>ToString()</c>). Either is empty for a
+    /// <see langword="null"/> result.</summary>
     /// <param name="value">The value.</param>
     /// <returns>The text.</returns>
     internal static string Display(object value)
         => value is IFormattable formattable
-            ? formattable.ToString(format: null, CultureInfo.InvariantCulture)
+            ? formattable.ToString(format: null, CultureInfo.InvariantCulture) ?? string.Empty
             : new StringBuilder().Append(value).ToString();
 }

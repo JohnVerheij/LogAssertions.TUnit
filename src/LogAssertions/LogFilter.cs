@@ -119,16 +119,22 @@ public static class LogFilter
     /// (<see cref="Exception.InnerException"/>, and each of <see cref="AggregateException.InnerExceptions"/>). A scope and
     /// each value in it are read the same way: a text as it is; a key/value shape (<c>KeyValuePair&lt;string,
     /// object?&gt;</c> or <c>KeyValuePair&lt;string, string?&gt;</c> pairs, or any other dictionary) by its values, the
-    /// template of a scope created from a message template excluded; a tuple by its items; any other collection by its
-    /// items; and each, collection or not, also by its own <c>ToString()</c> with the invariant culture unless that is only
-    /// its type name (a tuple's own text excepted). Collections are read three levels deep, a collection that contains
-    /// itself once per path. Only materialized collections are enumerated (a non-generic <see cref="System.Collections.ICollection"/>,
-    /// an <c>IReadOnlyCollection&lt;object?&gt;</c>, a tuple, a key/value collection); any other enumerable (a lazy query,
-    /// a generator, a one-shot or consuming sequence) is read by its own text, and a collection whose enumeration throws
-    /// <see cref="InvalidOperationException"/> (changed while it is read) by its text too. A scope is read when the filter
-    /// runs, as the collector holds it by reference. Keys, the category, and the event name are not searched; only an item of another shape, or a
-    /// scope without pairs, read by its own text can bring a name into the search. A LogAssertions.TUnit failure names,
-    /// under each listed record, where the substring was found, and its scope lines show each scope as it is read.
+    /// key <c>{OriginalFormat}</c> (a message template) excluded; a tuple by its items; any other collection by its items;
+    /// and each, collection or not, also by its own <c>ToString()</c> with the invariant culture unless that is only its
+    /// type name (a tuple's own text excepted). Collections are read three levels deep, a collection that contains itself
+    /// once per path. Only materialized collections are enumerated (a non-generic
+    /// <see cref="System.Collections.ICollection"/>, an <c>IReadOnlyCollection&lt;object?&gt;</c>, a tuple, a key/value
+    /// collection), and a scope that is an <c>IEnumerable&lt;KeyValuePair&lt;string, object?&gt;&gt;</c>, the contract of
+    /// a logging scope that logging providers enumerate too, also when it is not materialized: its pairs are read one at a
+    /// time, up to the first hit. Each read enumerates such a scope again, so a sequence that can be read only once is used
+    /// up by the first read, and a later assertion finds no pairs in it. Any other enumerable (a lazy query, a generator, a
+    /// one-shot or consuming sequence) is read by its own text, and a collection that throws
+    /// <see cref="InvalidOperationException"/> while it is read (changed meanwhile, or a default
+    /// <c>ImmutableArray&lt;T&gt;</c>) by its text too. A scope is read when the filter runs, as the collector holds it by
+    /// reference. Keys, the category, and the event name are not searched; only an item of another shape, or a scope
+    /// without pairs, read by its own text can bring a name into the search. A LogAssertions.TUnit failure names, under
+    /// each listed record, where the substring was found (the first 20 places), and its scope lines show each scope as it
+    /// is read.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="substring"/> is <see langword="null"/>.</exception>
     public static ILogRecordFilter ContainingAnywhere(string substring, StringComparison comparison)

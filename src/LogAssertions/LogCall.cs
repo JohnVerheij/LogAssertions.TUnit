@@ -160,8 +160,8 @@ public sealed class LogCall
     }
 
     /// <summary>The probe logger of <see cref="Capture"/>: passes every call to a fake logger and notes whether a logged
-    /// state is the one of Microsoft.Extensions.Telemetry's logging generator, read from the state's type name (no
-    /// reflection).</summary>
+    /// state is the one of Microsoft.Extensions.Telemetry's logging generator, read from the type name of the state itself
+    /// (no reflection), so a decorator that passes the call on with another type argument does not hide it.</summary>
     /// <param name="inner">The fake logger that collects the record.</param>
     private sealed class ProbeLogger(ILogger inner) : ILogger
     {
@@ -179,7 +179,7 @@ public sealed class LogCall
         /// <inheritdoc/>
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            LoggedTelemetryState |= string.Equals(typeof(TState).FullName, TelemetryStateTypeName, StringComparison.Ordinal);
+            LoggedTelemetryState |= string.Equals((state?.GetType() ?? typeof(TState)).FullName, TelemetryStateTypeName, StringComparison.Ordinal);
             inner.Log(logLevel, eventId, state, exception, formatter);
         }
     }

@@ -1,5 +1,8 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -10,8 +13,9 @@ namespace LogAssertions.TUnit.Tests;
 
 /// <summary>
 /// Pins that a failing assertion keeps its own failure whatever its records' scopes hold (v0.18.0): a scope that throws
-/// when enumerated is not enumerated, a large array writes 20 items per record, so 50 records with a million-element
-/// array give a short message, and a long text writes its first 2,000 characters.
+/// when enumerated is not enumerated, nor is a default <c>ImmutableArray&lt;T&gt;</c>, a large array writes 20 items per
+/// record, so 50 records with a million-element array give a short message, a long text writes its first 2,000
+/// characters, and an endless scope of pairs with a hit ends.
 /// </summary>
 [Category("Smoke")]
 [Timeout(30_000)]
@@ -87,6 +91,49 @@ internal sealed class LazyScopeFailureTests
 
         await Assert.That(exception!.Message).Contains("... (4998000 more characters)", StringComparison.Ordinal);
         await Assert.That(exception.Message.Length).IsLessThan(10_000);
+    }
+
+    /// <summary>A secret in the first pair of an endless scope fails the assertion and names where it was found, instead of
+    /// reading on for the failure message.</summary>
+    [Test]
+    public async Task EndlessPairScope_FailsWithWhereTheSecretWas(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Auth");
+        using (logger.BeginScope(Endless()))
+            DirectLog.Write(logger, "signed in");
+
+        var exception = await CatchAsync(async () => await Assert.That(collector).HasNotLogged().ContainingAnywhere("hunter2", StringComparison.Ordinal));
+
+        await Assert.That(exception!.Message).Contains("found \"hunter2\" in: scope value Token", StringComparison.Ordinal);
+    }
+
+    /// <summary>A default <c>ImmutableArray&lt;T&gt;</c> in a scope, which throws already when its count is read, leaves
+    /// the assertion's failure as it is.</summary>
+    [Test]
+    public async Task DefaultImmutableArrayScope_KeepsTheAssertionFailure(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Batch");
+        using (logger.BeginScope(default(ImmutableArray<string>)))
+        using (logger.BeginScope(new Dictionary<string, object?>(StringComparer.Ordinal) { ["ids"] = default(ImmutableArray<string>) }))
+            DirectLog.Write(logger, "item");
+
+        var exception = await CatchAsync(async () => await Assert.That(collector).HasLogged().Containing("absent", StringComparison.Ordinal));
+
+        await Assert.That(exception!.Message).Contains("0 record(s) matched", StringComparison.Ordinal);
+        await Assert.That(exception.Message).Contains("[info] Batch: item", StringComparison.Ordinal);
+    }
+
+    /// <summary>Returns pairs without end, the first one <c>Token=hunter2</c>.</summary>
+    /// <returns>The pairs.</returns>
+    private static IEnumerable<KeyValuePair<string, object?>> Endless()
+    {
+        yield return new("Token", "hunter2");
+        for (var i = 0; i < int.MaxValue; i++)
+            yield return new("k" + i.ToString(CultureInfo.InvariantCulture), "x");
     }
 
     /// <summary>A sequence whose enumeration throws, as a disposed query does.</summary>

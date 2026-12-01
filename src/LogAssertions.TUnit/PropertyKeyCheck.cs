@@ -71,20 +71,38 @@ internal static class PropertyKeyCheck
     /// <returns>The definitions, or <see langword="null"/>.</returns>
     private static LogDefinition[]? Definitions(ILogRecordFilter filter) => filter switch
     {
-        DefinitionFilter matching => [matching.Definition],
-        CallFilter call => [call.Definition],
         OrFilter any => AnyDefinitions(any),
-        _ => null,
+        _ => DefinitionOf(filter) is { } definition ? [definition] : null,
     };
 
     /// <summary>Returns the definitions of a <c>MatchingAny</c> filter: a disjunction whose children all match a
-    /// definition; <see langword="null"/> for any other disjunction.</summary>
+    /// definition, with <c>Matching</c> or <c>MatchingCall</c>; <see langword="null"/> for any other disjunction.</summary>
     /// <param name="any">The disjunction.</param>
     /// <returns>The definitions, or <see langword="null"/>.</returns>
     private static LogDefinition[]? AnyDefinitions(OrFilter any)
-        => any.Children.Count > 0 && any.Children.All(static child => child is DefinitionFilter)
-            ? [.. any.Children.OfType<DefinitionFilter>().Select(static child => child.Definition)]
-            : null;
+    {
+        var definitions = new LogDefinition[any.Children.Count];
+        for (var i = 0; i < definitions.Length; i++)
+        {
+            if (DefinitionOf(any.Children[i]) is not { } definition)
+                return null;
+
+            definitions[i] = definition;
+        }
+
+        return definitions.Length > 0 ? definitions : null;
+    }
+
+    /// <summary>Returns the definition a <c>Matching</c> or <c>MatchingCall</c> filter matches; <see langword="null"/> for
+    /// any other filter.</summary>
+    /// <param name="filter">The filter.</param>
+    /// <returns>The definition, or <see langword="null"/>.</returns>
+    private static LogDefinition? DefinitionOf(ILogRecordFilter filter) => filter switch
+    {
+        DefinitionFilter matching => matching.Definition,
+        CallFilter call => call.Definition,
+        _ => null,
+    };
 
     /// <summary>Returns <see langword="true"/> when <paramref name="record"/> carries a property under
     /// <paramref name="key"/>, whatever its value.</summary>

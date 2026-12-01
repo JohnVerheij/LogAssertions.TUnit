@@ -245,6 +245,29 @@ internal sealed class PropertyKeyCheckTests
             StringComparison.Ordinal);
     }
 
+    /// <summary>A MatchingAny that lists a MatchingCall is checked like one of Matching filters only: the captured call
+    /// matches a definition too.</summary>
+    [Test]
+    public async Task MatchingAny_WithMatchingCall_IsChecked(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector);
+        WriteItemFailed(logger, "A-1");
+        TestLogMessages.CycleStarted(logger, 3);
+        var itemCall = LogCall.Capture(static log => WriteItemFailed(log, "A-1"));
+
+        await Assert.That(collector).HasLogged()
+            .MatchingAny(LogFilter.Matching(CycleStarted), LogFilter.MatchingCall(itemCall)).WithProperty("ItemId", "A-1").Once();
+        var exception = await CatchAsync(async () => await Assert.That(collector).HasNotLogged()
+            .MatchingAny(LogFilter.Matching(CycleStarted), LogFilter.MatchingCall(itemCall)).WithProperty("Typo", "A-1"));
+
+        await Assert.That(exception!.Message).Contains(
+            "WithProperty key \"Typo\" is carried by none of the 2 record(s) of the matched definitions (CycleStarted#50 \"Cycle {CycleNumber} started\": 1 record(s), keys CycleNumber; "
+            + "ItemFailed#9 \"Item {ItemId} failed\": 1 record(s), keys ItemId)",
+            StringComparison.Ordinal);
+    }
+
     /// <summary>A definition of a MatchingAny group without records says nothing about the keys its records would carry:
     /// with only the verbose form logged, a key of the terse form is legitimate, so the group is not checked.</summary>
     [Test]

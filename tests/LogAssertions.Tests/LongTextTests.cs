@@ -155,6 +155,112 @@ internal sealed class LongTextTests
         await Assert.That(ScopeLine(Pairs(20))).EndsWith("k19=19", StringComparison.Ordinal);
     }
 
+    /// <summary>The search reads a scope of pairs that is not materialized one pair at a time and stops at the first hit,
+    /// so an endless one with a hit ends and nothing is held; a hit before an enumeration that fails as a changed
+    /// collection does counts, and without one the scope is read by its own text.</summary>
+    [Test]
+    public async Task UnmaterializedPairs_AreSearchedOnePairAtATime(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        static IEnumerable<KeyValuePair<string, object?>> FailsAfter(string value)
+        {
+            yield return new("Token", value);
+            throw new InvalidOperationException("Collection was modified.");
+        }
+
+        static bool Finds(object scope) => LogFilter.ContainingAnywhere(Secret, StringComparison.Ordinal).Matches(InScope(scope));
+
+        await Assert.That(Finds(Endless(hitAt: 0))).IsTrue();
+        await Assert.That(Finds(Endless(hitAt: 100_000))).IsTrue();
+        await Assert.That(Finds(FailsAfter(Secret))).IsTrue();
+        await Assert.That(Finds(FailsAfter("x"))).IsFalse();
+    }
+
+    /// <summary>The places of a hit are named once each, the first 20, then how many more there are; a scope of pairs that
+    /// is not materialized is named up to its own first hit, so an endless one with a hit ends here too.</summary>
+    [Test]
+    public async Task Locations_AreCappedAndALazyScopeEndsAtItsFirstHit(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Dictionary<string, object?> many = new(StringComparer.Ordinal);
+        for (var i = 0; i < 25; i++)
+            many["k" + i.ToString("D2", CultureInfo.InvariantCulture)] = Secret;
+
+        var locations = RecordText.Locate(InScope(many), Secret, StringComparison.Ordinal);
+
+        await Assert.That(locations.Count).IsEqualTo(21);
+        await Assert.That(locations[19]).IsEqualTo("scope value k19");
+        await Assert.That(locations[20]).IsEqualTo("... (5 more)");
+        await Assert.That(string.Join(", ", RecordText.Locate(InScope(Endless(hitAt: 3)), Secret, StringComparison.Ordinal)))
+            .IsEqualTo("scope value k3");
+    }
+
+    /// <summary>A scope of pairs that can be read only once is used up by the first read, as the docs say: a later search
+    /// finds no pairs in it.</summary>
+    [Test]
+    public async Task OneShotPairs_AreUsedUpByTheFirstRead(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var record = InScope(new OneShot());
+        var filter = LogFilter.ContainingAnywhere(Secret, StringComparison.Ordinal);
+
+        await Assert.That(filter.Matches(record)).IsTrue();
+        await Assert.That(filter.Matches(record)).IsFalse();
+    }
+
+    /// <summary>Returns the record logged inside <paramref name="scope"/>.</summary>
+    /// <param name="scope">The scope.</param>
+    /// <returns>The record.</returns>
+    private static FakeLogRecord InScope(object scope)
+    {
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Pairs");
+        using (logger.BeginScope(scope))
+            logger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+        return collector.LatestRecord;
+    }
+
+    /// <summary>Returns pairs without end, <see cref="Secret"/> as the value of pair <paramref name="hitAt"/>.</summary>
+    /// <param name="hitAt">The index of the pair that holds the secret.</param>
+    /// <returns>The pairs.</returns>
+    private static IEnumerable<KeyValuePair<string, object?>> Endless(int hitAt)
+    {
+        for (var i = 0; i < int.MaxValue; i++)
+            yield return new("k" + i.ToString(CultureInfo.InvariantCulture), i == hitAt ? Secret : "x");
+    }
+
+    /// <summary>A long key is capped in the found-in line, as in the scope line.</summary>
+    [Test]
+    public async Task LongKey_IsCappedWhereItIsNamed(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Keys");
+        var key = new string('k', 3_000);
+        using (logger.BeginScope(new Dictionary<string, object?>(StringComparer.Ordinal) { [key] = Secret }))
+            logger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+
+        await Assert.That(string.Join(", ", RecordText.Locate(collector.LatestRecord, Secret, StringComparison.Ordinal)))
+            .IsEqualTo("scope value " + new string('k', 2_000) + "... (1000 more characters)");
+    }
+
+    /// <summary>A scope of pairs that can be read only once: each read takes what is left.</summary>
+    private sealed class OneShot : IEnumerable<KeyValuePair<string, object?>>
+    {
+        /// <summary>The pairs not read yet.</summary>
+        private readonly Queue<KeyValuePair<string, object?>> _left = new([new("Token", Secret)]);
+
+        /// <inheritdoc/>
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator()
+        {
+            while (_left.TryDequeue(out var pair))
+                yield return pair;
+        }
+
+        /// <inheritdoc/>
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     /// <summary>A scope that implements only the scope contract, not a collection interface.</summary>
     private sealed class ContractOnly : IEnumerable<KeyValuePair<string, object?>>
     {

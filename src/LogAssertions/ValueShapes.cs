@@ -16,8 +16,9 @@ namespace LogAssertions;
 /// also any other <see cref="IEnumerable"/> (a lazy query, a generator, a one-shot or consuming sequence), by its
 /// invariant-culture text, without enumerating it (a value-typed set such as <c>HashSet&lt;int&gt;</c>, which is neither,
 /// included). A scope itself that is an <c>IEnumerable&lt;KeyValuePair&lt;string, object?&gt;&gt;</c>, the contract of a
-/// logging scope, is read as pairs also when it is not materialized. A collection whose enumeration throws
-/// <see cref="InvalidOperationException"/> (changed while it is read) is read by its text too. No reflection.
+/// logging scope, is read as pairs also when it is not materialized. The key <c>{OriginalFormat}</c>, which names a message
+/// template, is left out of every key/value shape. A collection that throws <see cref="InvalidOperationException"/> while
+/// it is read (changed meanwhile, or a default <c>ImmutableArray&lt;T&gt;</c>) is read by its text too. No reflection.
 /// </summary>
 internal static class ValueShapes
 {
@@ -25,60 +26,75 @@ internal static class ValueShapes
     /// level more.</summary>
     internal const int MaxDepth = 3;
 
-    /// <summary>Returns the key/value pairs of <paramref name="value"/> (the template key <c>{OriginalFormat}</c> of a
-    /// scope created from a message template left out), up to <paramref name="limit"/> of them, with how many there are;
-    /// or <see langword="null"/> when it is not a materialized key/value shape or its enumeration failed. A scope itself
-    /// (<paramref name="scope"/>) is read as pairs whenever it is an <c>IEnumerable&lt;KeyValuePair&lt;string,
-    /// object?&gt;&gt;</c>, materialized or not: that is the contract of a logging scope, which logging providers and
-    /// <c>WithScopeProperty</c> enumerate too.</summary>
+    /// <summary>Returns the key/value pairs of <paramref name="value"/>, up to <paramref name="limit"/> of them, with how
+    /// many there are, read as <see cref="PairSequence"/> reads them; or <see langword="null"/> when it is not a key/value
+    /// shape or its enumeration failed. A materialized shape is counted in full; a scope that is not materialized (it
+    /// could be endless) is read up to the first pair past the limit, its total then unknown.</summary>
     /// <param name="value">The value.</param>
     /// <param name="limit">The most pairs to return.</param>
     /// <param name="scope">Whether <paramref name="value"/> is a scope itself, not a value inside one.</param>
     /// <returns>The pairs and their total, or <see langword="null"/>.</returns>
-    internal static Read<KeyValuePair<string, object?>>? Pairs(object value, int limit = int.MaxValue, bool scope = false) => value switch
-    {
-        IReadOnlyCollection<KeyValuePair<string, object?>> objects => ObjectPairs(objects, limit, countAll: true),
-        IEnumerable<KeyValuePair<string, object?>> objects when scope => ObjectPairs(objects, limit, countAll: false),
-        _ => OtherPairs(value, limit),
-    };
+    internal static Read<KeyValuePair<string, object?>>? Pairs(object value, int limit, bool scope = false)
+        => PairSequence(value, scope) is { } pairs ? Take(pairs, limit, total: null, countAll: HasElements(value)) : null;
 
-    /// <summary>Reads the pairs of a collection of <c>KeyValuePair&lt;string, object?&gt;</c> pairs, the template key
-    /// left out and a missing key read as the word null.</summary>
-    /// <param name="objects">The pairs.</param>
-    /// <param name="limit">The most pairs to return.</param>
-    /// <param name="countAll">Whether to count the pairs past <paramref name="limit"/>: so for a materialized collection;
-    /// a sequence that is not materialized (it could be endless) stops at the first pair past the limit, its total
-    /// unknown.</param>
-    /// <returns>The pairs read, or <see langword="null"/> when the enumeration failed.</returns>
-    private static Read<KeyValuePair<string, object?>>? ObjectPairs(IEnumerable<KeyValuePair<string, object?>> objects, int limit, bool countAll)
-        => Take(objects.Where(static pair => !IsTemplate(pair.Key)).Select(static pair => Keyed(pair.Key, pair.Value)), limit, total: null, countAll);
-
-    /// <summary>Reads the pairs of a collection of <c>KeyValuePair&lt;string, string?&gt;</c> pairs or of a dictionary;
-    /// <see langword="null"/> for any other value.</summary>
+    /// <summary>Returns the key/value pairs of <paramref name="value"/> as a sequence that reads them one at a time, the
+    /// key <c>{OriginalFormat}</c> (which names a message template) left out and a missing key read as the word null; or
+    /// <see langword="null"/> when it is not a materialized key/value shape: a collection of
+    /// <c>KeyValuePair&lt;string, object?&gt;</c> or <c>KeyValuePair&lt;string, string?&gt;</c> pairs, or a dictionary. A
+    /// scope itself (<paramref name="scope"/>) is read as pairs whenever it is an <c>IEnumerable&lt;KeyValuePair&lt;string,
+    /// object?&gt;&gt;</c>, materialized or not: that is the contract of a logging scope, which logging providers and
+    /// <c>WithScopeProperty</c> enumerate too. The source is enumerated only as the sequence is.</summary>
     /// <param name="value">The value.</param>
-    /// <param name="limit">The most pairs to return.</param>
-    /// <returns>The pairs read, or <see langword="null"/>.</returns>
-    private static Read<KeyValuePair<string, object?>>? OtherPairs(object value, int limit) => value switch
+    /// <param name="scope">Whether <paramref name="value"/> is a scope itself, not a value inside one.</param>
+    /// <returns>The pairs, or <see langword="null"/>.</returns>
+    internal static IEnumerable<KeyValuePair<string, object?>>? PairSequence(object value, bool scope = false) => value switch
     {
-        IReadOnlyCollection<KeyValuePair<string, string?>> strings => Take(
-            strings.Select(static pair => Keyed(pair.Key, pair.Value)), limit, strings.Count),
-        IDictionary dictionary => Take(Entries(dictionary), limit, dictionary.Count),
+        IReadOnlyCollection<KeyValuePair<string, object?>> objects => ObjectPairs(objects),
+        IEnumerable<KeyValuePair<string, object?>> objects when scope => ObjectPairs(objects),
+        IReadOnlyCollection<KeyValuePair<string, string?>> strings => StringPairs(strings),
+        IDictionary dictionary => Entries(dictionary),
         _ => null,
     };
+
+    /// <summary>Returns <c>KeyValuePair&lt;string, object?&gt;</c> pairs one at a time, the template key left out and a
+    /// missing key read as the word null.</summary>
+    /// <param name="pairs">The pairs.</param>
+    /// <returns>The pairs read.</returns>
+    private static IEnumerable<KeyValuePair<string, object?>> ObjectPairs(IEnumerable<KeyValuePair<string, object?>> pairs)
+        => pairs.Where(static pair => !IsTemplate(pair.Key)).Select(static pair => Keyed(pair.Key, pair.Value));
+
+    /// <summary>Returns <c>KeyValuePair&lt;string, string?&gt;</c> pairs one at a time, the template key left out and a
+    /// missing key read as the word null.</summary>
+    /// <param name="pairs">The pairs.</param>
+    /// <returns>The pairs read.</returns>
+    private static IEnumerable<KeyValuePair<string, object?>> StringPairs(IEnumerable<KeyValuePair<string, string?>> pairs)
+        => pairs.Where(static pair => !IsTemplate(pair.Key)).Select(static pair => Keyed(pair.Key, pair.Value));
 
     /// <summary>Returns the items of <paramref name="value"/>, up to <paramref name="limit"/> of them, with how many there
     /// are: those of a tuple, or of a materialized collection that is not a text and not a key/value shape;
-    /// <see langword="null"/> for anything else, or when the enumeration failed.</summary>
+    /// <see langword="null"/> for anything else, or when reading it throws <see cref="InvalidOperationException"/>, as a
+    /// collection changed while it is read does, and a default <c>ImmutableArray&lt;T&gt;</c> does already for its
+    /// count.</summary>
     /// <param name="value">The value.</param>
     /// <param name="limit">The most items to return.</param>
     /// <returns>The items and their total, or <see langword="null"/>.</returns>
-    internal static Read<object?>? Items(object value, int limit = int.MaxValue) => value switch
+    internal static Read<object?>? Items(object value, int limit = int.MaxValue)
     {
-        ITuple tuple => TupleItems(tuple, limit),
-        ICollection collection => Take(collection.Cast<object?>(), limit, collection.Count),
-        IReadOnlyCollection<object?> collection => Take(collection, limit, collection.Count),
-        _ => null,
-    };
+        try
+        {
+            return value switch
+            {
+                ITuple tuple => TupleItems(tuple, limit),
+                ICollection collection => Take(collection.Cast<object?>(), limit, collection.Count),
+                IReadOnlyCollection<object?> collection => Take(collection, limit, collection.Count),
+                _ => null,
+            };
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Returns <see langword="true"/> when <paramref name="value"/> is read by its elements: a materialized
     /// key/value shape, a tuple, or a materialized collection. Looks at the type only; nothing is enumerated.</summary>
@@ -143,13 +159,18 @@ internal static class ValueShapes
     /// <returns>The pair.</returns>
     private static KeyValuePair<string, object?> Keyed(string? key, object? value) => new(key ?? "null", value);
 
-    /// <summary>Returns the entries of a dictionary as key/value pairs, the key in its invariant-culture text.</summary>
+    /// <summary>Returns the entries of a dictionary as key/value pairs, one at a time, the key in its invariant-culture
+    /// text and the template key left out.</summary>
     /// <param name="dictionary">The dictionary.</param>
     /// <returns>The pairs.</returns>
     private static IEnumerable<KeyValuePair<string, object?>> Entries(IDictionary dictionary)
     {
         foreach (DictionaryEntry entry in dictionary)
-            yield return new(LogAssertionRendering.Display(entry.Key), entry.Value);
+        {
+            var key = LogAssertionRendering.Display(entry.Key);
+            if (!IsTemplate(key))
+                yield return new(key, entry.Value);
+        }
     }
 
     /// <summary>Reads up to <paramref name="limit"/> items of a tuple.</summary>

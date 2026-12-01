@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -175,6 +176,77 @@ internal sealed class ScopeShapeTests
         await Assert.That(LogSnapshotRenderer.Render(collector)).Contains("System.String[]", StringComparison.Ordinal);
     }
 
+    /// <summary>A key/value shape inside a collection or inside a dictionary is read by its values, its keys not
+    /// searched, and the hit is named by the outer key.</summary>
+    [Test]
+    public async Task NestedPairShapes_AreReadByTheirValues(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        object[] inCollection = [new Dictionary<string, string>(StringComparer.Ordinal) { ["k"] = Secret }];
+        var inDictionary = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["outer"] = new Dictionary<string, object?>(StringComparer.Ordinal) { ["inner"] = Secret },
+        };
+        object[] keyOnly = [new Dictionary<string, string>(StringComparer.Ordinal) { [Secret] = "x" }];
+
+        await Assert.That(Finds(inCollection)).IsTrue();
+        await Assert.That(Finds(inDictionary)).IsTrue();
+        await Assert.That(Finds(keyOnly)).IsFalse();
+        await Assert.That(string.Join(", ", RecordText.Locate(InScope(inDictionary), Secret, StringComparison.Ordinal))).IsEqualTo("scope value outer");
+    }
+
+    /// <summary>The key <c>{OriginalFormat}</c> names a message template in every key/value shape: it is neither searched
+    /// nor written, whatever the value type of the dictionary.</summary>
+    [Test]
+    public async Task TemplateKey_IsLeftOutOfEveryPairShape(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var strings = new Dictionary<string, string>(StringComparer.Ordinal) { ["{OriginalFormat}"] = Secret, ["a"] = "x" };
+        var arrays = new Dictionary<string, string[]>(StringComparer.Ordinal) { ["{OriginalFormat}"] = [Secret], ["a"] = ["x"] };
+        var objects = new Dictionary<string, object?>(StringComparer.Ordinal) { ["{OriginalFormat}"] = Secret, ["a"] = "x" };
+
+        foreach (var scope in new object[] { strings, arrays, objects })
+        {
+            await Assert.That(Finds(scope)).IsFalse();
+            await Assert.That(ScopeLine(scope)).DoesNotContain("{OriginalFormat}", StringComparison.Ordinal);
+        }
+
+        await Assert.That(ScopeLine(strings)).IsEqualTo("a=x");
+        await Assert.That(ScopeLine(arrays)).IsEqualTo("a=[x]");
+    }
+
+    /// <summary>A value whose formatted text is <see langword="null"/> reads as empty, as a scope and as a value in one, in
+    /// the search and in the scope line, instead of throwing.</summary>
+    [Test]
+    public async Task NullFormattedText_ReadsAsEmpty(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var inside = new Dictionary<string, object?>(StringComparer.Ordinal) { ["v"] = new NullText() };
+
+        await Assert.That(Finds(new NullText())).IsFalse();
+        await Assert.That(ScopeLine(new NullText())).IsEqualTo(string.Empty);
+        await Assert.That(Finds(inside)).IsFalse();
+        await Assert.That(ScopeLine(inside)).IsEqualTo("v=");
+    }
+
+    /// <summary>A default <c>ImmutableArray&lt;T&gt;</c>, which throws already when its count is read, is read by its own
+    /// text as a scope, as a value in one, and as a scope of pairs, in the search and in the scope line, instead of
+    /// throwing.</summary>
+    [Test]
+    public async Task DefaultImmutableArray_IsReadByItsText(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        const string ArrayType = "System.Collections.Immutable.ImmutableArray`1[";
+        var inside = new Dictionary<string, object?>(StringComparer.Ordinal) { ["ids"] = default(ImmutableArray<string>) };
+
+        await Assert.That(Finds(default(ImmutableArray<string>))).IsFalse();
+        await Assert.That(ScopeLine(default(ImmutableArray<string>))).StartsWith(ArrayType, StringComparison.Ordinal);
+        await Assert.That(Finds(inside)).IsFalse();
+        await Assert.That(ScopeLine(inside)).StartsWith("ids=" + ArrayType, StringComparison.Ordinal);
+        await Assert.That(Finds(default(ImmutableArray<KeyValuePair<string, object?>>))).IsFalse();
+        await Assert.That(ScopeLine(default(ImmutableArray<KeyValuePair<string, object?>>))).StartsWith(ArrayType, StringComparison.Ordinal);
+    }
+
     /// <summary>An enumerable that is not a materialized collection, so it is read by its own text, which says something
     /// its items do not.</summary>
     private sealed class Tagged : IEnumerable
@@ -194,5 +266,13 @@ internal sealed class ScopeShapeTests
     {
         /// <summary>A value the text does not show.</summary>
         public int Value { get; } = 7;
+    }
+
+    /// <summary>A value whose formatted text is <see langword="null"/>, against the contract of
+    /// <see cref="IFormattable"/>.</summary>
+    private sealed class NullText : IFormattable
+    {
+        /// <inheritdoc/>
+        public string ToString(string? format, IFormatProvider? formatProvider) => null!;
     }
 }
