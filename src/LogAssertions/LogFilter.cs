@@ -107,8 +107,9 @@ public static class LogFilter
     /// Records that carry <paramref name="substring"/> anywhere: in the formatted message, in a structured property value,
     /// in a scope, or in the message of an exception. <see cref="Containing"/> searches the formatted message only, so a
     /// value logged as a property the template does not use, a scope value, or the message of an inner exception
-    /// escapes it. The main use is a check that a secret was never logged:
-    /// <c>HasNotLogged().ContainingAnywhere(secret, StringComparison.Ordinal)</c>.
+    /// escapes it. The main use is a check that a secret is in no text of a record the search reads:
+    /// <c>HasNotLogged().ContainingAnywhere(secret, StringComparison.Ordinal)</c>; the remarks list what it does not
+    /// read (the elements of a lazy query, a generator or a one-shot sequence).
     /// </summary>
     /// <param name="substring">The substring to look for. Must be non-null.</param>
     /// <param name="comparison">The string comparison.</param>
@@ -118,7 +119,7 @@ public static class LogFilter
     /// (<c>{OriginalFormat}</c>); every scope; and the message of the record's exception and of every exception it wraps
     /// (<see cref="Exception.InnerException"/>, and each of <see cref="AggregateException.InnerExceptions"/>). A scope and
     /// each value in it are read the same way: a text as it is; a key/value shape (<c>KeyValuePair&lt;string,
-    /// object?&gt;</c> or <c>KeyValuePair&lt;string, string?&gt;</c> pairs, or any other dictionary) by its values, the
+    /// object?&gt;</c> or <c>KeyValuePair&lt;string, string?&gt;</c> pairs, or a non-generic <see cref="System.Collections.IDictionary"/>) by its values, the
     /// key <c>{OriginalFormat}</c> (a message template) excluded; a tuple by its items; any other collection by its items;
     /// and each, collection or not, also by its own <c>ToString()</c> with the invariant culture unless that is only its
     /// type name (a tuple's own text excepted). Collections are read three levels deep, a collection that contains itself

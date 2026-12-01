@@ -25,6 +25,9 @@ internal sealed class LongTextTests
     /// <summary>The substring the tests look for.</summary>
     private const string Secret = "S3cr3t";
 
+    /// <summary>A scope from a message template without placeholders: no pairs but the template, and its own text.</summary>
+    private static readonly Func<ILogger, IDisposable?> PlainScope = LoggerMessage.DefineScope("tenant acme");
+
     /// <summary>A text of five million characters with <see cref="Secret"/> at its end.</summary>
     private static readonly string Huge = new string('x', 5_000_000) + Secret;
 
@@ -320,6 +323,23 @@ internal sealed class LongTextTests
 
         await Assert.That(() => RecordText.Contains(collector.LatestRecord, Secret, StringComparison.Ordinal)).Throws<InvalidOperationException>();
         await Assert.That(Dump(collector).Split(Environment.NewLine)).Contains("    scope: Token=x, ... (more)");
+
+        FakeLogCollector empties = new();
+        FakeLogger emptyLogger = new(empties, "Pairs");
+        using (emptyLogger.BeginScope(new Dictionary<string, object?>(StringComparer.Ordinal)))
+        using (emptyLogger.BeginScope(Lazy(3, hitAt: -1).Where(static _ => false)))
+            emptyLogger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+        using (emptyLogger.BeginScope(TemplateTailOnly()))
+            emptyLogger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+        var lines = Dump(empties).Split(Environment.NewLine);
+        await Assert.That(lines).Contains("    scope: {} | {}");
+        await Assert.That(lines).Contains("    scope: ... (more)");
+
+        FakeLogCollector plain = new();
+        FakeLogger plainLogger = new(plain, "Pairs");
+        using (PlainScope(plainLogger))
+            plainLogger.Log(LogLevel.Information, default, "m", null, static (state, _) => state);
+        await Assert.That(Dump(plain).Split(Environment.NewLine)).Contains("    scope: tenant acme");
     }
 
     /// <summary>The other readers decide a scope of exactly 1,000,000 pairs and throw past it: every
@@ -379,6 +399,14 @@ internal sealed class LongTextTests
     /// <param name="hitAt">The index of the pair that holds the secret, or -1 for none.</param>
     /// <returns>The pairs.</returns>
     private static IEnumerable<KeyValuePair<string, object?>> Endless(int hitAt) => Lazy(int.MaxValue, hitAt);
+
+    /// <summary>Returns <c>{OriginalFormat}</c> pairs without end, and no other pair.</summary>
+    /// <returns>The pairs.</returns>
+    private static IEnumerable<KeyValuePair<string, object?>> TemplateTailOnly()
+    {
+        for (var i = 0; i < int.MaxValue; i++)
+            yield return new("{OriginalFormat}", "m");
+    }
 
     /// <summary>Returns the pair <c>Token=x</c>, then <c>{OriginalFormat}</c> pairs without end.</summary>
     /// <returns>The pairs.</returns>

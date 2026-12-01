@@ -305,28 +305,42 @@ public static class LogAssertionRendering
 
     /// <summary>Appends one scope as <see cref="LogFilter.ContainingAnywhere"/> reads it (see <see cref="ValueShapes"/>):
     /// the pairs of a key/value scope as <c>Key=value</c>, a collection as <c>[a, b]</c>, a tuple as <c>(a, b)</c>, a
-    /// nested key/value value as <c>{Key=value}</c>, and anything else as its invariant-culture text; so a place the
-    /// search names is a place this line shows.</summary>
+    /// nested key/value value as <c>{Key=value}</c>, an empty key/value scope as <c>{}</c>, and anything else as its
+    /// invariant-culture text. The own text of a scope with pairs (the literal text of a template scope, say), which the
+    /// search also reads, is not written, so a hit the search names <c>scope</c> can be in text this line leaves
+    /// out.</summary>
     /// <param name="sb">The target string builder.</param>
     /// <param name="scope">The scope.</param>
     private static void AppendScope(StringBuilder sb, object? scope)
-    {
-        if (scope is null)
-        {
-            sb.Append("null");
-            return;
-        }
+        => sb.Append(scope is null ? "null" : SingleLine(ScopeText(scope)));
 
+    /// <summary>Returns the text of one scope for <see cref="AppendScope"/>: its pairs, its items, or its own text.</summary>
+    /// <param name="scope">The scope.</param>
+    /// <returns>The text, possibly on more than one line.</returns>
+    private static string ScopeText(object scope)
+    {
         HashSet<object> path = new(ReferenceEqualityComparer.Instance);
         var pairs = ValueShapes.Pairs(scope, ScopeItemLimit, scope: true);
-        string text;
-        if (pairs is { Taken.Count: > 0 })
-            text = JoinItems(pairs.Taken.Select(pair => Cap(pair.Key) + "=" + ValueText(pair.Value, depth: 0, path)), pairs.More);
-        else if (pairs is null && ValueShapes.HasElements(scope))
-            text = ValueText(scope, depth: 0, path);
-        else
-            text = Cap(Display(scope));
-        sb.Append(SingleLine(text));
+        if (pairs is null)
+            return ValueShapes.HasElements(scope) ? ValueText(scope, depth: 0, path) : Cap(Display(scope));
+
+        return pairs.Taken.Count > 0
+            ? JoinItems(pairs.Taken.Select(pair => Cap(pair.Key) + "=" + ValueText(pair.Value, depth: 0, path)), pairs.More)
+            : EmptyPairsText(scope, pairs.More);
+    }
+
+    /// <summary>Returns the text of a key/value scope without pairs: <c>{}</c> when it is empty, <c>... (more)</c> when it
+    /// is not materialized and none of its pairs came, and its own text when it has one (a template scope without
+    /// placeholders, say).</summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="more">How many pairs were not read, or <see langword="null"/> when that is unknown.</param>
+    /// <returns>The text.</returns>
+    private static string EmptyPairsText(object scope, int? more)
+    {
+        if (ValueShapes.OwnText(scope) is not null)
+            return Cap(Display(scope));
+
+        return more is null ? "... (more)" : "{}";
     }
 
     /// <summary>Writes a value of a scope: a text as it is, a missing value as the word null, a key/value shape as

@@ -157,12 +157,12 @@ internal sealed class PropertyKeyCheckTests
             StringComparison.Ordinal);
     }
 
-    /// <summary>WillLog makes no check at the start: an earlier record of the definition without the key (no enricher
-    /// key yet) does not end the wait, and the matching record that arrives later passes it. When the wait ends without a
-    /// match, the records held then are checked, and a key none of them carries is named; without any, it fails as a
-    /// canceled wait.</summary>
+    /// <summary>WillLog checks when its wait ends, on the records held then: an earlier record without the key does not
+    /// end a wait that a later record passes, a typo costs the timeout and the failure names both, a check that accepts a
+    /// missing value fails at the first record, and a collector cleared mid-wait waits on instead of deciding on the
+    /// records left.</summary>
     [Test]
-    public async Task WillLog_ChecksOnlyWhenTheWaitEndsWithoutAMatch(CancellationToken cancellationToken)
+    public async Task WillLog_ChecksWhenTheWaitEnds(CancellationToken cancellationToken)
     {
         FakeLogCollector later = new();
         FakeLogger laterLogger = new(later);
@@ -182,7 +182,37 @@ internal sealed class PropertyKeyCheckTests
             .Matching(ItemFailed).WithProperty("Typo", "A-1"));
         await clock.WaitForTimerAsync(cancellationToken);
         clock.Advance(TimeSpan.FromSeconds(5));
-        await Assert.That((await timedOut)!.Message).Contains(TypoOnItemFailed, StringComparison.Ordinal);
+        var timedOutMessage = (await timedOut)!.Message;
+        await Assert.That(timedOutMessage).Contains("the wait timed out after 00:00:05: " + TypoOnItemFailed, StringComparison.Ordinal);
+
+        // A check that accepts a missing value matches the first record, and the key check decides there.
+        var nullClock = new ManualTimeProvider();
+        var nullContext = new AssertionContext<FakeLogCollector>(OneItemFailed(), new StringBuilder("Assert.That(held)"));
+        var acceptsMissing = await CatchAsync(async () => await new WillLogAssertion(nullContext, TimeSpan.FromSeconds(5), nullClock, cancellationToken)
+            .Matching(ItemFailed).WithProperty("Typo", (string?)null));
+        await Assert.That(acceptsMissing!.Message).Contains(TypoOnItemFailed, StringComparison.Ordinal);
+
+        // Cleared after a match: the record without the key that follows does not decide; the next match passes.
+        FakeLogCollector reset = new();
+        FakeLogger resetLogger = new(reset);
+        WriteItemFailed(resetLogger, "A-1", ("env", "test"));
+        var cleared = 0;
+        var waitsOn = CatchAsync(async () => await Assert.That(reset).WillLog(TimeSpan.FromSeconds(20), cancellationToken)
+            .Matching(ItemFailed).WithProperty("env", "test")
+            .Where(record =>
+            {
+                if (Interlocked.Exchange(ref cleared, 1) is 0)
+                {
+                    reset.Clear();
+                    WriteItemFailed(resetLogger, "A-0");
+                }
+
+                return true;
+            }));
+        await Task.Yield();
+        WriteItemFailed(resetLogger, "A-2", ("env", "test"));
+        await Assert.That(await waitsOn).IsNull();
+        await Assert.That(cleared).IsEqualTo(1);
 
         FakeLogCollector empty = new();
         using (var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))

@@ -48,10 +48,13 @@ public static class FakeLogRecordScopeExtensions
         ArgumentNullException.ThrowIfNull(key);
 
         List<string> keys = [];
+        var pairScopes = 0;
         for (var i = record.Scopes.Count - 1; i >= 0; i--)
         {
             if (record.Scopes[i] is not IEnumerable<KeyValuePair<string, object?>> pairs)
                 continue;
+
+            pairScopes++;
 
             var (found, value) = Find(record.Scopes[i]!, pairs, key, keys);
             if (found is true)
@@ -64,7 +67,7 @@ public static class FakeLogRecordScopeExtensions
             }
         }
 
-        throw new KeyNotFoundException(Missing(key, keys));
+        throw new KeyNotFoundException(Missing(key, keys, pairScopes));
     }
 
     /// <summary>Looks for <paramref name="key"/> in the pairs of one scope, noting the other keys it reads; a scope that
@@ -144,12 +147,16 @@ public static class FakeLogRecordScopeExtensions
     /// <summary>Returns the message for a key that no scope carries, with the keys the scopes do carry.</summary>
     /// <param name="key">The key.</param>
     /// <param name="keys">The keys read.</param>
+    /// <param name="pairScopes">How many scopes are sequences of pairs.</param>
     /// <returns>The message.</returns>
-    private static string Missing(string key, List<string> keys)
+    private static string Missing(string key, List<string> keys, int pairScopes)
     {
         var shown = "\"" + LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key)) + "\"";
-        if (keys.Count is 0)
+        if (pairScopes is 0)
             return "No scope of the record carries the key " + shown + ": no scope of it is a sequence of KeyValuePair<string, object?> pairs.";
+
+        if (keys.Count is 0)
+            return "No scope of the record carries the key " + shown + ": its scopes of KeyValuePair<string, object?> pairs are empty.";
 
         var listed = keys.Count > KeyLimit
             ? string.Join(", ", keys.GetRange(0, KeyLimit)) + ", ... (more)"

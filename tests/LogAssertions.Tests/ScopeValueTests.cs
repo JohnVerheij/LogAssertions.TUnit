@@ -102,7 +102,11 @@ internal sealed class ScopeValueTests
             .Throws<KeyNotFoundException>();
 
         await Assert.That(none!.Message).IsEqualTo("No scope of the record carries the key \"Typo\": no scope of it is a sequence of KeyValuePair<string, object?> pairs.");
+        var empty = await Assert.That(() => InScopes(new Dictionary<string, object?>(StringComparer.Ordinal)).GetScopeValue<object>("Typo"))
+            .Throws<KeyNotFoundException>();
+
         await Assert.That(strings!.Message).IsEqualTo(none.Message);
+        await Assert.That(empty!.Message).IsEqualTo("No scope of the record carries the key \"Typo\": its scopes of KeyValuePair<string, object?> pairs are empty.");
     }
 
     /// <summary>A scope that is not materialized is read until the key, and one that goes on past 1,000,000 pairs

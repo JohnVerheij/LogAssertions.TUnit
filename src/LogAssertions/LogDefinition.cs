@@ -142,7 +142,8 @@ public sealed class LogDefinition
     /// Then a LogAssertions.TUnit chain that matches the definition and checks a property fails when the collector holds
     /// records of the definition and none of them carries the property's key. <see langword="false"/> when the keys can
     /// vary per record (Microsoft.Extensions.Telemetry's logging generator can leave out a <c>[LogProperties]</c> property
-    /// that is <see langword="null"/>, and an enricher can add a key to some records only): then that check is not made.
+    /// that is <see langword="null"/>, and an enricher can add a key to some records only): then that check is not made,
+    /// and a <c>MatchingAny</c> that lists the definition is not checked at all, as its records may carry the key.
     /// The check runs on a LogAssertions.TUnit assertion chain only, not in <c>CountMatching</c>, <c>Filter</c>, or
     /// <c>WaitForLogAsync</c>.</param>
     /// <returns>The definition.</returns>
