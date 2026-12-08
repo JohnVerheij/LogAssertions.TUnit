@@ -1652,8 +1652,8 @@ Not a sibling, but often compared: [`TUnit.Mocks.Logging`](https://tunit.dev/doc
 |---|---|---|
 | What the test gets | A `MockLogger` (an `ILogger`) to pass to the class under test by hand | A `FakeLogCollector` that every logger of an `ILoggerFactory`, a host or a `WebApplicationFactory` writes into |
 | Categories | One per mock logger | Every category the code under test creates |
-| Structured values | Not kept: the formatted message only | `WithProperty`, typed with `WithProperty<T>`, checked against the keys the matched definition's records carry |
-| Scopes | Discarded | `WithScopeProperty`, `WithScopeProperties`, `WithScope<T>` |
+| Structured values | `LogEntry.Properties` and `WithProperty(key, value)` (TUnit 1.90.3+), compared with `object.Equals`: the `int` 3 does not match a logged `long` 3 | `WithProperty`, typed with `WithProperty<T>`, checked against the keys the matched definition's records carry |
+| Scopes | `LogEntry.Scope` and `WithScopeProperty(key, value)` read each scope that is an `IEnumerable<KeyValuePair<string, object?>>` (merged, the inner scope wins); `MockLogger.Scopes` keeps every scope as passed (TUnit 1.90.3+) | `WithScopeProperty` and `WithScopeProperties` read the same scope shape; `WithScope<T>` matches a scope by its type |
 | Filters | Exact level, message text, exception type | Level ranges, event ID and name, category, definitions (`Matching`, generated from `[LoggerMessage]`), regex, `ContainingAnywhere`, combinators |
 | Waiting for background work | None | `WillLog`, `WaitForLogAsync` |
 | Gate, order, contract | None | `HasLoggedOnly`, `HasLoggedSequence`, `LogContractRenderer` |
