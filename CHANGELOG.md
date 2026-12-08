@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **README:** the "Compared with TUnit.Mocks.Logging" table covers TUnit 1.90.3, whose `MockLogger` keeps structured values and key/value scopes.
+- **README:** the "Compared with TUnit.Mocks.Logging" table covers TUnit 1.90.3, whose `MockLogger` keeps structured values and scopes.
 
 ## [0.18.0] - 2026-12-01: property keys checked against the records, an All list per generated class, ContainingAnywhere, values compared as logged
 
