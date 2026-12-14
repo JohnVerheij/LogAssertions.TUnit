@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -138,6 +140,81 @@ internal sealed class AssertMultipleTerminatorTests
             await Assert.That(match.Message).IsEqualTo("ready");
             await Assert.That(waited).Count().IsEqualTo(1);
         }
+    }
+
+    /// <summary>Pins the README on <c>GetScopeValue</c> inside the scope: the lookup is not an assertion, so a missing
+    /// key throws out of the scope at once and the next assertion does not run; when an assertion before it has already
+    /// failed, the scope reports that failure in its place.</summary>
+    [Test]
+    public async Task ScopeValueLookup_MissingKey_LeavesTheScope(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var record = RecordWithUnreadScope();
+        var nextRan = false;
+
+        var thrown = await CatchAsync<Exception>(async () =>
+        {
+            using (Assert.Multiple())
+            {
+                await Assert.That(record.GetScopeValue<string>("OrderJson")).IsEqualTo("{}");
+                nextRan = true;
+                await Assert.That(record.GetScopeValue<int>("OrderId")).IsEqualTo(42);
+            }
+        });
+        var replaced = await CatchAsync<Exception>(async () =>
+        {
+            using (Assert.Multiple())
+            {
+                await Assert.That(record.Message).IsEqualTo("other");
+                await Assert.That(record.GetScopeValue<string>("OrderJson")).IsEqualTo("{}");
+            }
+        });
+
+        await Assert.That(thrown).IsTypeOf<KeyNotFoundException>();
+        await Assert.That(nextRan).IsFalse();
+        await Assert.That(replaced).IsTypeOf<AssertionException>();
+        await Assert.That(replaced!.Message).Contains("Expected to be equal to \"other\"", StringComparison.Ordinal);
+        await Assert.That(replaced.Message).DoesNotContain("OrderJson", StringComparison.Ordinal);
+    }
+
+    /// <summary>Pins the README's lambda form: passed in a lambda, the lookup runs inside the assertion, so TUnit records
+    /// its exception as a failure, the next assertion runs, and the scope reports both, each with the lookup's exception
+    /// as its inner exception.</summary>
+    [Test]
+    public async Task ScopeValueLookup_InALambda_IsRecordedAsAFailure(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var record = RecordWithUnreadScope();
+        var nextRan = false;
+
+        var reported = await CatchAsync<AssertionException>(async () =>
+        {
+            using (Assert.Multiple())
+            {
+                await Assert.That(() => record.GetScopeValue<string>("OrderJson")).IsEqualTo("{}");
+                nextRan = true;
+                await Assert.That(() => record.GetScopeValue<int>("OrderId")).IsEqualTo(42);
+            }
+        });
+        var failures = reported!.InnerException is AggregateException aggregate ? aggregate.InnerExceptions : ReadOnlyCollection<Exception>.Empty;
+
+        await Assert.That(nextRan).IsTrue();
+        await Assert.That(reported.Message).Contains("but threw KeyNotFoundException", StringComparison.Ordinal);
+        await Assert.That(failures.Count).IsEqualTo(2);
+        await Assert.That(failures[0].InnerException).IsTypeOf<KeyNotFoundException>();
+        await Assert.That(failures[1].InnerException!.Message).Contains("a scope of type Dictionary<string, string> carries it", StringComparison.Ordinal);
+    }
+
+    /// <summary>Returns a record logged inside a <c>Dictionary&lt;string, string&gt;</c> scope holding <c>OrderId</c>, a
+    /// shape <c>GetScopeValue</c> does not read.</summary>
+    /// <returns>The record.</returns>
+    private static FakeLogRecord RecordWithUnreadScope()
+    {
+        var collector = new FakeLogCollector();
+        var logger = new FakeLogger(collector, "Multiple");
+        using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["OrderId"] = "42" }))
+            DirectLog.Write(logger, "m");
+        return collector.LatestRecord;
     }
 
     /// <summary>Runs <paramref name="run"/> and returns the <typeparamref name="TException"/> it threw, or

@@ -41,4 +41,19 @@ internal sealed class ScopePropertyFilter(string key, Func<FakeLogRecord, bool> 
             AndFilter conjunction => In(conjunction.Children),
             _ => [],
         });
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="filters"/> hold a <see cref="ScopePropertyFilter"/>,
+    /// also inside conjunctions (not inside a negation), without allocating.</summary>
+    /// <param name="filters">The filters of a chain.</param>
+    /// <returns><see langword="true"/> when the chain has a scope-property check.</returns>
+    internal static bool AnyIn(IReadOnlyList<ILogRecordFilter> filters)
+    {
+        for (var i = 0; i < filters.Count; i++)
+        {
+            if (filters[i] is ScopePropertyFilter || (filters[i] is AndFilter conjunction && AnyIn(conjunction.Children)))
+                return true;
+        }
+
+        return false;
+    }
 }

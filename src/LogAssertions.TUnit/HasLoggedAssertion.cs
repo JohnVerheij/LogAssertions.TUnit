@@ -202,13 +202,9 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
             return AssertionResult.Failed("collector was null");
 
         var snapshot = collector.GetSnapshot();
-        if (DescribeUnreachableKey(snapshot) is { } unreachable)
-            return AssertionResult.Failed(unreachable);
-
-        if (DescribeUnreadScopeShape(snapshot) is { } unreadScope)
-            return AssertionResult.Failed(BuildChainFailureMessage(unreadScope, snapshot));
-
-        return Evaluate(collector, snapshot);
+        return DescribeUnreachableKey(snapshot) is { } unreachable
+            ? AssertionResult.Failed(unreachable)
+            : Evaluate(collector, snapshot);
     }
 
     /// <summary>Evaluates the count, the capture floor, and the spacing against the collector's records. The matches
@@ -221,12 +217,7 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
         var matches = GetMatches(snapshot);
 
         if (!_count.IsSatisfiedBy(matches.Count))
-        {
-            var headline = string.Create(CultureInfo.InvariantCulture, $"{matches.Count} record(s) matched");
-            if (matches.Count < _count.Min && TryDescribeUncapturedFloor(collector, out var floorNote))
-                headline += ": " + floorNote;
-            return AssertionResult.Failed(BuildMatchesFailureMessage(headline, matches, snapshot));
-        }
+            return AssertionResult.Failed(BuildMatchesFailureMessage(CountHeadline(collector, snapshot, matches.Count), matches, snapshot));
 
         // A count that admits zero is an absence check, vacuous when the floor filtered out every level it targets.
         if (matches.Count is 0 && TryDescribeVacuousFloor(collector, out var vacuous))
@@ -237,6 +228,23 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
 
         _capturedMatches = matches;
         return AssertionResult.Passed;
+    }
+
+    /// <summary>Returns the headline of a count that failed: how many records matched, and with too few, why the
+    /// capture floor may hide them and which captured records carry a scope key only in an unread shape.</summary>
+    /// <param name="collector">The collector under assertion.</param>
+    /// <param name="snapshot">The collector's records.</param>
+    /// <param name="matched">How many records matched.</param>
+    /// <returns>The headline.</returns>
+    private string CountHeadline(FakeLogCollector collector, IReadOnlyList<FakeLogRecord> snapshot, int matched)
+    {
+        var headline = string.Create(CultureInfo.InvariantCulture, $"{matched} record(s) matched");
+        if (matched >= _count.Min)
+            return headline;
+
+        if (TryDescribeUncapturedFloor(collector, out var floorNote))
+            headline += ": " + floorNote;
+        return WithUnreadScopeShape(headline, snapshot);
     }
 
     /// <summary>Finds the first two consecutive matching records (by timestamp) that are less than

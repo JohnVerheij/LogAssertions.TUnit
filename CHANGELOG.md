@@ -15,13 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.19.0] - 2026-12-14: scope-shape failures explain unread dictionary scopes
+## [0.19.0] - 2026-12-14: failures note scope keys carried only in scope shapes WithScopeProperty does not read
 
 ### Changed
 
-- **`WithScopeProperty` and `GetScopeValue`**: when no scope is a sequence of `KeyValuePair<string, object?>` pairs but another scope shape (such as `Dictionary<string, string>`) carries the key, the failure names that scope type and why it does not count (OpenTelemetry and the JSON console formatter export scope properties only from `IEnumerable<KeyValuePair<string, object?>>`; any other scope is one text value, so a match on the unread shape would pass in a test while production loses the property), and suggests logging `Dictionary<string, object?>` instead. Matching such scopes is unchanged. On `HasLogged`, `HasNotLogged`, `WillLog`, and `HasLoggedSequence`, the headline replaces a vacuous zero-match count when the rest of the chain would have admitted the record; the captured-record section notes the unread shape under each record. `HasNotLogged` fails instead of passing when the key appears only in an unread shape.
-- **README:** the "Compared with TUnit.Mocks.Logging" table covers TUnit 1.90.3, whose `MockLogger` keeps structured values and scopes; the `GetScopeValue` section documents wrong-shape `KeyNotFoundException` text *(v0.19.0+)* and asserting on scope values inside `Assert.Multiple()`.
-
+- **`WithScopeProperty`** failure messages note, under each listed record that carries the key only in a scope shape the filter does not read (such as `Dictionary<string, string>` or `Hashtable`, rather than a sequence of `KeyValuePair<string, object?>` pairs), that scope type (each such type, when the record carries the key in more than one) and the advice to log `Dictionary<string, object?>` instead; a `HasLoggedSequence` failure notes the keys of the step that did not match. Matching is unchanged: such scopes are still not read, and no assertion passes or fails differently.
+- **`HasLogged`**, **`WillLog`** and **`HasLoggedSequence`** failures with too few matches add a line that counts, per scope type, the captured records that carry a `WithScopeProperty` key only in such a shape (a record with the key in more than one such scope once, under all their types together), and says why it does not count (OpenTelemetry and the JSON console formatter export scope properties only from `IEnumerable<KeyValuePair<string, object?>>`; any other scope is one text value). The line comes right after the headline on `HasLogged` and `WillLog`, and on `HasLoggedSequence` right after the lines of the step that did not match (`Step filters: ...`, or the sub-step lines of an any-order group). A record counts only when it also carries the chain's other `WithScopeProperty` keys, in any shape. The line and the notes read the scopes only: no filter or predicate of the chain runs for them, a pair scope that is not materialized is never read for them, and a scope that cannot be read leads to no claim.
+- **`GetScopeValue`**: when no pair scope carries the key but a scope of another shape does, the `KeyNotFoundException` names that scope type (each, when there are more) and why it does not count, instead of listing the keys the pair scopes carry.
+- **`GetScopeValue`**: the `InvalidCastException` names types as C# writes them (`int`, `string`, `long?`, `List<int>`) instead of their .NET names (`Int32`, `String`, `Int64?`, `List<Int32>`).
+- **README:** the scope filter table says which scopes `WithScopeProperty` reads, and that `HasNotLogged().WithScopeProperty(key)` passes over a key logged only in another shape.
+- **README:** the `GetScopeValue` section documents that inside `Assert.Multiple()` a `GetScopeValue` exception leaves the scope unless the lookup is passed in a lambda, which TUnit records as a failure.
+- **README:** the "Compared with TUnit.Mocks.Logging" table covers TUnit 1.90.3, whose `MockLogger` keeps structured values and scopes.
 - **`TUnit.Assertions`** and **`TUnit.Core`** minimum versions raised from 1.90.0 to 1.92.1.
 - **`Microsoft.Extensions.Diagnostics.Testing`** minimum version raised from 11.0.1 to 11.1.0 on `net11.0`.
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using LogAssertions;
@@ -6,69 +7,53 @@ using Microsoft.Extensions.Logging.Testing;
 namespace LogAssertions.TUnit;
 
 /// <summary>
-/// Finds a <c>WithScopeProperty</c> check whose key appears only in a scope shape the filter does not read, when records
-/// that satisfy the rest of the chain carry that key in the unread shape.
+/// The line a failure with too few matches adds after its headline when captured records carry a <c>WithScopeProperty</c>
+/// key only in a scope shape the filter does not read. Asked only once the assertion has failed, and it changes nothing
+/// about the failure. It states facts about the scopes alone: no filter of the chain runs (so no predicate of the test
+/// runs), and it says nothing about whether a record would match.
 /// </summary>
 internal static class ScopePropertyShapeCheck
 {
-    /// <summary>Describes the first scope-property check of <paramref name="filters"/> (a conjunction) whose key is
-    /// carried only in an unread shape on at least one record that satisfies the conjunction without that check, or
-    /// returns <see langword="null"/> when there is none.</summary>
-    /// <param name="filters">The filters of the conjunction.</param>
+    /// <summary>Describes the first scope-property check of <paramref name="conjunction"/> whose key captured records
+    /// carry only in unread scope shapes, counted per scope type (a record with the key in more than one such scope
+    /// counts once, under all their types together); a record is counted only when it also carries each other scope key
+    /// of the conjunction, in any shape. Returns <see langword="null"/> when no record counts, also when the conjunction
+    /// has no scope-property check.</summary>
+    /// <param name="conjunction">The filters of the conjunction (a chain, or one step of a sequence).</param>
     /// <param name="records">The collected records.</param>
-    /// <returns>The explanation, or <see langword="null"/>.</returns>
-    internal static string? Describe(IEnumerable<ILogRecordFilter> filters, IReadOnlyList<FakeLogRecord> records)
+    /// <returns>The line, or <see langword="null"/>.</returns>
+    internal static string? Describe(IReadOnlyList<ILogRecordFilter> conjunction, IReadOnlyList<FakeLogRecord> records)
     {
-        var scopeKeys = ScopePropertyFilter.In(filters).Select(static filter => filter.Key).ToList();
-        if (scopeKeys.Count is 0)
+        if (!ScopePropertyFilter.AnyIn(conjunction))
             return null;
 
-        var withoutScope = LogFilter.All(CollectWithoutScopeProperty(filters).ToArray());
-        if (records.Count is 0 || records.All(record => !withoutScope.Matches(record)))
-            return null;
-
-        foreach (var key in scopeKeys)
+        List<string> keys = [.. ScopePropertyFilter.In(conjunction).Select(static check => check.Key)];
+        for (var i = 0; i < keys.Count; i++)
         {
-            var candidates = records.Where(record => withoutScope.Matches(record)).ToList();
-            if (candidates.Exists(record => ScopePropertyShape.PairScopesCarryKey(record, key)))
-                continue;
-
-            string? scopeTypeName = null;
-            var unreadCount = 0;
-            foreach (var record in candidates)
+            List<string> others = [.. keys[..i], .. keys[(i + 1)..]];
+            List<KeyValuePair<IReadOnlyList<string>, int>> shapes = [];
+            foreach (var record in records)
             {
-                if (ScopePropertyShape.WrongShapeScopeTypeName(record, key) is not { } name)
-                    continue;
-
-                scopeTypeName = name;
-                unreadCount++;
+                if (ScopePropertyShape.UnreadShapeOnlyAlongside(record, keys[i], others) is { } types)
+                    Count(shapes, types);
             }
 
-            if (scopeTypeName is null)
-                continue;
-
-            return ScopePropertyShape.WithScopePropertyWrongShapeHeadline(key, scopeTypeName, unreadCount);
+            if (shapes.Count > 0)
+                return ScopePropertyShape.UnreadShapeLine(keys[i], shapes, others.Count > 0);
         }
 
         return null;
     }
 
-    /// <summary>Collects the filters of a conjunction other than <see cref="ScopePropertyFilter"/>.</summary>
-    /// <param name="filters">The filters of the conjunction.</param>
-    /// <returns>The filters.</returns>
-    private static IEnumerable<ILogRecordFilter> CollectWithoutScopeProperty(IEnumerable<ILogRecordFilter> filters)
+    /// <summary>Adds one record to the count of the set <paramref name="types"/>.</summary>
+    /// <param name="shapes">The counts per set of scope type names, in the order the sets are first seen.</param>
+    /// <param name="types">The unread scope type names of the record.</param>
+    private static void Count(List<KeyValuePair<IReadOnlyList<string>, int>> shapes, IReadOnlyList<string> types)
     {
-        foreach (var filter in filters)
-        {
-            if (filter is AndFilter conjunction)
-            {
-                foreach (var child in CollectWithoutScopeProperty(conjunction.Children))
-                    yield return child;
-            }
-            else if (filter is not ScopePropertyFilter)
-            {
-                yield return filter;
-            }
-        }
+        var index = shapes.FindIndex(shape => shape.Key.SequenceEqual(types, StringComparer.Ordinal));
+        if (index < 0)
+            shapes.Add(new(types, 1));
+        else
+            shapes[index] = new(shapes[index].Key, shapes[index].Value + 1);
     }
 }

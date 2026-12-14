@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using Microsoft.Extensions.Logging.Testing;
 
@@ -13,6 +14,26 @@ public static class FakeLogRecordScopeExtensions
 {
     /// <summary>The most scope keys a <see cref="KeyNotFoundException"/> names.</summary>
     private const int KeyLimit = LogAssertionRendering.ScopeItemLimit;
+
+    /// <summary>The C# keyword of each type that has one, the name <see cref="TypeName"/> gives it.</summary>
+    private static readonly FrozenDictionary<Type, string> Keywords = new Dictionary<Type, string>
+    {
+        [typeof(bool)] = "bool",
+        [typeof(byte)] = "byte",
+        [typeof(sbyte)] = "sbyte",
+        [typeof(char)] = "char",
+        [typeof(decimal)] = "decimal",
+        [typeof(double)] = "double",
+        [typeof(float)] = "float",
+        [typeof(int)] = "int",
+        [typeof(uint)] = "uint",
+        [typeof(long)] = "long",
+        [typeof(ulong)] = "ulong",
+        [typeof(short)] = "short",
+        [typeof(ushort)] = "ushort",
+        [typeof(object)] = "object",
+        [typeof(string)] = "string",
+    }.ToFrozenDictionary();
 
     /// <summary>
     /// Returns the value under <paramref name="key"/> in the scopes of <paramref name="record"/>, from the innermost scope
@@ -35,8 +56,9 @@ public static class FakeLogRecordScopeExtensions
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="record"/> or <paramref name="key"/> is
     /// <see langword="null"/>.</exception>
-    /// <exception cref="KeyNotFoundException">No scope of the record carries the key; the message names the keys the
-    /// scopes do carry.</exception>
+    /// <exception cref="KeyNotFoundException">No scope of the record carries the key as a pair; the message names the
+    /// scope of another shape that holds the key (such as a <c>Dictionary&lt;string, string&gt;</c>) and why it does not
+    /// count, or else the keys the pair scopes do carry.</exception>
     /// <exception cref="InvalidCastException">The value is not a <typeparamref name="T"/>, or is <see langword="null"/>
     /// and <typeparamref name="T"/> cannot hold it.</exception>
     /// <exception cref="InvalidOperationException">A scope that is not materialized did not end within 1,000,000 pairs
@@ -67,11 +89,11 @@ public static class FakeLogRecordScopeExtensions
             }
         }
 
-        var capped = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key));
-        if (!ScopePropertyShape.PairScopesCarryKey(record, key)
-            && ScopePropertyShape.WrongShapeScopeTypeName(record, key) is { } wrongShape)
+        // Every pair scope has ended without the key (one that did not end has thrown above), so none is read again.
+        if (ScopePropertyShape.WrongShapeScopeTypeNames(record, key) is { } wrongShapes)
         {
-            throw new KeyNotFoundException(ScopePropertyShape.GetScopeValueWrongShapeMessage(capped, wrongShape));
+            var capped = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key));
+            throw new KeyNotFoundException(ScopePropertyShape.GetScopeValueWrongShapeMessage(capped, wrongShapes));
         }
 
         throw new KeyNotFoundException(Missing(key, keys, pairScopes));
@@ -132,14 +154,23 @@ public static class FakeLogRecordScopeExtensions
             : "The scope value under \"" + shown + "\" is of type " + TypeName(held) + ", not the " + asked + " asked for.");
     }
 
-    /// <summary>Returns the name of <paramref name="type"/> as C# writes it: <c>Int32?</c> for a nullable value type,
-    /// <c>List&lt;Int32&gt;</c> for a generic type.</summary>
+    /// <summary>Returns the name of <paramref name="type"/> as C# writes it: its keyword where it has one
+    /// (<see langword="int"/>, <see langword="string"/>, <see langword="object"/>), <c>long?</c> for a nullable value
+    /// type, <c>List&lt;int&gt;</c> for a
+    /// generic type, <c>KeyValuePair&lt;string, string&gt;[]</c> for an array. Also names the scope type of the
+    /// scope-shape messages.</summary>
     /// <param name="type">The type.</param>
     /// <returns>The name.</returns>
-    private static string TypeName(Type type)
+    internal static string TypeName(Type type)
     {
+        if (Keywords.TryGetValue(type, out var keyword))
+            return keyword;
+
         if (Nullable.GetUnderlyingType(type) is { } underlying)
             return TypeName(underlying) + "?";
+
+        if (type.IsArray)
+            return TypeName(type.GetElementType()!) + "[" + new string(',', type.GetArrayRank() - 1) + "]";
 
         if (!type.IsGenericType)
             return type.Name;

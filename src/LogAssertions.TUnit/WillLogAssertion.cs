@@ -244,14 +244,10 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
                 ? $"the wait timed out after {_timeout:c}"
                 : "the wait was canceled";
             var snapshot = collector.GetSnapshot();
-            if (DescribeUnreachableKey(snapshot) is { } unreachable)
-                return AssertionResult.Failed(headline + ": " + unreachable);
-
-            if (DescribeUnreadScopeShape(snapshot) is { } unreadScope)
-                return AssertionResult.Failed(headline + ": " + unreadScope);
-
             return AssertionResult.Failed(
-                BuildChainFailureMessage($"{headline} with {GetMatches(snapshot).Count} record(s) matched", snapshot));
+                DescribeUnreachableKey(snapshot) is { } unreachable
+                    ? headline + ": " + unreachable
+                    : BuildChainFailureMessage(WithUnreadScopeShape($"{headline} with {GetMatches(snapshot).Count} record(s) matched", snapshot), snapshot));
         }
     }
 
@@ -273,8 +269,6 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
 
             // Enough matches end the wait, also ones that only a check accepting a missing value admits (an expected
             // null): the key check decides on the records held now, as HasLogged does. Fewer, as after a Clear(), wait on.
-            // An unread scope shape cannot be the reason here: a record that matches carries every scope key in a
-            // readable pair scope. It is reported when the wait ends without enough matches.
             if (matches.Count >= _count.Min && DescribeUnreachableKey(snapshot) is { } unreachable)
                 return AssertionResult.Failed(unreachable);
 
