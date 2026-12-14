@@ -15,9 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-14: scope-shape failures explain unread dictionary scopes
+
 ### Changed
 
-- **README:** the "Compared with TUnit.Mocks.Logging" table covers TUnit 1.90.3, whose `MockLogger` keeps structured values and scopes.
+- **`WithScopeProperty` and `GetScopeValue`**: when no scope is a sequence of `KeyValuePair<string, object?>` pairs but another scope shape (such as `Dictionary<string, string>`) carries the key, the failure names that scope type and why it does not count (OpenTelemetry and the JSON console formatter export scope properties only from `IEnumerable<KeyValuePair<string, object?>>`; any other scope is one text value, so a match on the unread shape would pass in a test while production loses the property), and suggests logging `Dictionary<string, object?>` instead. Matching such scopes is unchanged. On `HasLogged`, `HasNotLogged`, `WillLog`, and `HasLoggedSequence`, the headline replaces a vacuous zero-match count when the rest of the chain would have admitted the record; the captured-record section notes the unread shape under each record. `HasNotLogged` fails instead of passing when the key appears only in an unread shape.
+- **README:** the "Compared with TUnit.Mocks.Logging" table covers TUnit 1.90.3, whose `MockLogger` keeps structured values and scopes; the `GetScopeValue` section documents wrong-shape `KeyNotFoundException` text *(v0.19.0+)* and asserting on scope values inside `Assert.Multiple()`.
+
+- **`TUnit.Assertions`** and **`TUnit.Core`** minimum versions raised from 1.90.0 to 1.92.1.
+- **`Microsoft.Extensions.Diagnostics.Testing`** minimum version raised from 11.0.1 to 11.1.0 on `net11.0`.
 
 ## [0.18.0] - 2026-12-01: property keys checked against the records, an All list per generated class, ContainingAnywhere, values compared as logged
 
@@ -520,7 +526,8 @@ Documentation-only release. No API or behavior change.
 - **Failure-message snapshot rendering** with 4-character level abbreviations matching the `Microsoft.Extensions.Logging` console formatter (`trce`, `dbug`, `info`, `warn`, `fail`, `crit`, `none`), indented `props:` line listing each record's structured properties (excluding the `{OriginalFormat}` entry, already implied by the message line), indented `scope:` line rendering each active scope's content as `key=value` pairs (or `ToString()` for opaque scopes), and indented `exception:` line with type name and message.
 - **`.And` / `.Or`** chaining via TUnit's `Assertion<T>` base class.
 
-[unreleased]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.18.0...HEAD
+[unreleased]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.15.1...v0.16.0

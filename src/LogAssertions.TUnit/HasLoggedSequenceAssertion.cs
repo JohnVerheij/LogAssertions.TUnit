@@ -232,6 +232,9 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
         if (DescribeUnreachableKeyInSteps(snapshot) is { } unreachable)
             return Task.FromResult(AssertionResult.Failed(unreachable));
 
+        if (DescribeUnreadScopeShapeInSteps(snapshot) is { } unreadScope)
+            return Task.FromResult(AssertionResult.Failed(BuildChainFailureMessage(unreadScope, snapshot)));
+
         var recordIndex = 0;
 
         for (var stepIndex = 0; stepIndex < _steps.Count; stepIndex++)
@@ -259,6 +262,15 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
     private string? DescribeUnreachableKeyInSteps(IReadOnlyList<FakeLogRecord> snapshot)
         => Conjunctions()
             .Select(filters => PropertyKeyCheck.Describe(filters, snapshot))
+            .FirstOrDefault(static explanation => explanation is not null);
+
+    /// <summary>Describes a <c>WithScopeProperty</c> check of a step carried only in an unread scope shape, or returns
+    /// <see langword="null"/>.</summary>
+    /// <param name="snapshot">The collected records.</param>
+    /// <returns>The explanation, or <see langword="null"/>.</returns>
+    private string? DescribeUnreadScopeShapeInSteps(IReadOnlyList<FakeLogRecord> snapshot)
+        => Conjunctions()
+            .Select(filters => ScopePropertyShapeCheck.Describe(filters, snapshot))
             .FirstOrDefault(static explanation => explanation is not null);
 
     /// <summary>Returns each conjunction of the sequence: a step's filters, or a sub-step's of an any-order group.</summary>

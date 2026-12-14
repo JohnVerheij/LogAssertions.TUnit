@@ -202,9 +202,13 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
             return AssertionResult.Failed("collector was null");
 
         var snapshot = collector.GetSnapshot();
-        return DescribeUnreachableKey(snapshot) is { } unreachable
-            ? AssertionResult.Failed(unreachable)
-            : Evaluate(collector, snapshot);
+        if (DescribeUnreachableKey(snapshot) is { } unreachable)
+            return AssertionResult.Failed(unreachable);
+
+        if (DescribeUnreadScopeShape(snapshot) is { } unreadScope)
+            return AssertionResult.Failed(BuildChainFailureMessage(unreadScope, snapshot));
+
+        return Evaluate(collector, snapshot);
     }
 
     /// <summary>Evaluates the count, the capture floor, and the spacing against the collector's records. The matches

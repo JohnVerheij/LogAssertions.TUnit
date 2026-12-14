@@ -244,10 +244,14 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
                 ? $"the wait timed out after {_timeout:c}"
                 : "the wait was canceled";
             var snapshot = collector.GetSnapshot();
+            if (DescribeUnreachableKey(snapshot) is { } unreachable)
+                return AssertionResult.Failed(headline + ": " + unreachable);
+
+            if (DescribeUnreadScopeShape(snapshot) is { } unreadScope)
+                return AssertionResult.Failed(headline + ": " + unreadScope);
+
             return AssertionResult.Failed(
-                DescribeUnreachableKey(snapshot) is { } unreachable
-                    ? headline + ": " + unreachable
-                    : BuildChainFailureMessage($"{headline} with {GetMatches(snapshot).Count} record(s) matched", snapshot));
+                BuildChainFailureMessage($"{headline} with {GetMatches(snapshot).Count} record(s) matched", snapshot));
         }
     }
 
@@ -271,6 +275,9 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
             // null): the key check decides on the records held now, as HasLogged does. Fewer, as after a Clear(), wait on.
             if (matches.Count >= _count.Min && DescribeUnreachableKey(snapshot) is { } unreachable)
                 return AssertionResult.Failed(unreachable);
+
+            if (matches.Count >= _count.Min && DescribeUnreadScopeShape(snapshot) is { } unreadScope)
+                return AssertionResult.Failed(BuildChainFailureMessage(unreadScope, snapshot));
 
             if (matches.Count > _count.Max)
             {

@@ -105,7 +105,8 @@ internal sealed class ScopeValueTests
         var empty = await Assert.That(() => InScopes(new Dictionary<string, object?>(StringComparer.Ordinal)).GetScopeValue<object>("Typo"))
             .Throws<KeyNotFoundException>();
 
-        await Assert.That(strings!.Message).IsEqualTo(none.Message);
+        await Assert.That(strings!.Message).Contains("Dictionary`2", StringComparison.Ordinal);
+        await Assert.That(strings.Message).Contains(ScopePropertyShape.WhyNotCounted, StringComparison.Ordinal);
         await Assert.That(empty!.Message).IsEqualTo("No scope of the record carries the key \"Typo\": its scopes of KeyValuePair<string, object?> pairs are empty.");
     }
 

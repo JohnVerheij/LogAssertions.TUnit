@@ -189,6 +189,13 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     /// <returns>The explanation, or <see langword="null"/>.</returns>
     private protected string? DescribeUnreachableKey(IReadOnlyList<FakeLogRecord> snapshot) => PropertyKeyCheck.Describe(_filters, snapshot);
 
+    /// <summary>Describes a <c>WithScopeProperty</c> check whose key is carried only in a scope shape the filter does not
+    /// read on records that satisfy the rest of the chain; or returns <see langword="null"/>.</summary>
+    /// <param name="snapshot">The collected records.</param>
+    /// <returns>The explanation, or <see langword="null"/>.</returns>
+    private protected string? DescribeUnreadScopeShape(IReadOnlyList<FakeLogRecord> snapshot)
+        => ScopePropertyShapeCheck.Describe(_filters, snapshot);
+
     /// <summary>The filters of the whole chain, for the notes under the records of a failure; a sequence gives the
     /// filters of all its steps.</summary>
     private protected virtual IEnumerable<ILogRecordFilter> ChainFilters => _filters;
@@ -199,9 +206,16 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     private protected Func<FakeLogRecord, IEnumerable<string>>? RecordNotes()
     {
         AnywhereFilter[] anywhere = [.. AnywhereFilter.In(ChainFilters)];
-        return anywhere.Length is 0
-            ? null
-            : record => anywhere.Select(filter => filter.FoundIn(record)).OfType<string>();
+        ScopePropertyFilter[] scope = [.. ScopePropertyFilter.In(ChainFilters)];
+        if (anywhere.Length is 0 && scope.Length is 0)
+            return null;
+
+        return record =>
+        {
+            IEnumerable<string> notes = anywhere.Select(filter => filter.FoundIn(record)).OfType<string>();
+            IEnumerable<string> scopeNotes = scope.Select(filter => filter.NoteFor(record)).OfType<string>();
+            return notes.Concat(scopeNotes);
+        };
     }
 
     /// <summary>Renders <paramref name="headline"/>, a blank line, the total count, and the captured records (the last 50,

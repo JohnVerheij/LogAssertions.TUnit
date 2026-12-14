@@ -41,6 +41,9 @@ public sealed class HasNotLoggedAssertion : LogAssertionBase<HasNotLoggedAsserti
         if (DescribeUnreachableKey(snapshot) is { } unreachable)
             return Task.FromResult(AssertionResult.Failed(unreachable));
 
+        if (DescribeUnreadScopeShape(snapshot) is { } unreadScope)
+            return Task.FromResult(AssertionResult.Failed(BuildChainFailureMessage(unreadScope, snapshot)));
+
         var matchCount = CountMatches(snapshot);
 
         if (matchCount is 0)

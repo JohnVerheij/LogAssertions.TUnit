@@ -904,9 +904,17 @@ FakeLogRecord record = await Assert.That(collector)
 await Assert.That(record.GetScopeValue<string>("OrderJson")).IsEquivalentJsonTo(expectedJson);
 ```
 
-It reads the scopes `WithScopeProperty` reads (each `IEnumerable<KeyValuePair<string, object?>>`, such as a `Dictionary<string, object?>` or a scope from a message template; a `Dictionary<string, string>` scope, which a failure shows as `Key=value`, is neither read by them nor matched by `WithScopeProperty`), but takes one value where that filter accepts any scope with the key: the innermost scope that carries the key gives it, and within one scope the first pair. A key that no scope carries throws `KeyNotFoundException`, naming the keys the scopes do carry, so a typo does not read as `null`; a value of another type throws `InvalidCastException`, naming both types; and a scope that is not materialized is read up to 1,000,000 pairs, past which, with the key not found in it or in a scope inside it, the call throws `InvalidOperationException`.
+It reads the scopes `WithScopeProperty` reads (each `IEnumerable<KeyValuePair<string, object?>>`, such as a `Dictionary<string, object?>` or a scope from a message template; a `Dictionary<string, string>` scope, which a failure shows as `Key=value`, is neither read by them nor matched by `WithScopeProperty`), but takes one value where that filter accepts any scope with the key: the innermost scope that carries the key gives it, and within one scope the first pair. A key that no readable pair scope carries throws `KeyNotFoundException`: when a scope of another shape (such as `Dictionary<string, string>`) holds the key, the message names that shape and why it does not count *(v0.19.0+)*, otherwise it names the keys the pair scopes do carry, so a typo does not read as `null`; a value of another type throws `InvalidCastException`, naming both types; and a scope that is not materialized is read up to 1,000,000 pairs, past which, with the key not found in it or in a scope inside it, the call throws `InvalidOperationException`.
 
-Inside `Assert.Multiple()`, TUnit records a failed assertion instead of throwing it, so there is no match to return. `.GetMatch()` and `.GetMatches()` (also on `WillLog`) then throw `InvalidOperationException`, whose message names the failure; the scope still reports the original failure when it ends.
+Inside `Assert.Multiple()`, TUnit records a failed assertion instead of throwing it, so there is no match to return. `.GetMatch()` and `.GetMatches()` (also on `WillLog`) then throw `InvalidOperationException`, whose message names the failure; the scope still reports the original failure when it ends. The same scope applies when the match returned values are asserted inside `Assert.Multiple()`: each failed `GetScopeValue` or assertion on it is recorded, and the scope still reports every failure when it ends.
+
+```csharp no-compile
+using (Assert.Multiple())
+{
+    await Assert.That(record.GetScopeValue<string>("OrderJson")).IsEquivalentJsonTo(expectedJson);
+    await Assert.That(record.GetScopeValue<int>("OrderId")).IsEqualTo(42);
+}
+```
 
 ---
 

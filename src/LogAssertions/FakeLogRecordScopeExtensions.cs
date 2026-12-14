@@ -67,6 +67,13 @@ public static class FakeLogRecordScopeExtensions
             }
         }
 
+        var capped = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key));
+        if (!ScopePropertyShape.PairScopesCarryKey(record, key)
+            && ScopePropertyShape.WrongShapeScopeTypeName(record, key) is { } wrongShape)
+        {
+            throw new KeyNotFoundException(ScopePropertyShape.GetScopeValueWrongShapeMessage(capped, wrongShape));
+        }
+
         throw new KeyNotFoundException(Missing(key, keys, pairScopes));
     }
 
