@@ -73,4 +73,40 @@ internal sealed class ScopePropertyShapeTests
 
         await Assert.That(missing!.Message).IsEqualTo("No scope of the record carries the key \"Tenant\"; the scopes carry: CycleId.");
     }
+
+    /// <summary>A readable pair scope that carries the key (with another value) means no wrong-shape note, even when
+    /// another scope shape carries the key too.</summary>
+    [Test]
+    public async Task NoteWhenWrongShapeOnly_PairScopeCarriesKey_ReturnsNull(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Tenant"] = "other" }))
+        using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+            logger.Log(LogLevel.Information, new EventId(1), "m", null, static (state, _) => state);
+
+        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(collector.LatestRecord, "Tenant")).IsNull();
+    }
+
+    /// <summary>When no scope carries the key at all there is no note.</summary>
+    [Test]
+    public async Task NoteWhenWrongShapeOnly_NoScopeCarriesKey_ReturnsNull(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var record = InScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["CycleId"] = "1" });
+
+        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(record, "Tenant")).IsNull();
+    }
+
+    /// <summary>When only an unread scope shape carries the key, the note names that shape, so this suite covers both
+    /// outcomes of the check on its own.</summary>
+    [Test]
+    public async Task NoteWhenWrongShapeOnly_OnlyUnreadShapeCarriesKey_NamesTheShape(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var record = InScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" });
+
+        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(record, "Tenant")).IsNotNull().And.Contains("Dictionary");
+    }
 }

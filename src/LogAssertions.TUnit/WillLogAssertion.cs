@@ -273,11 +273,10 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
 
             // Enough matches end the wait, also ones that only a check accepting a missing value admits (an expected
             // null): the key check decides on the records held now, as HasLogged does. Fewer, as after a Clear(), wait on.
+            // An unread scope shape cannot be the reason here: a record that matches carries every scope key in a
+            // readable pair scope. It is reported when the wait ends without enough matches.
             if (matches.Count >= _count.Min && DescribeUnreachableKey(snapshot) is { } unreachable)
                 return AssertionResult.Failed(unreachable);
-
-            if (matches.Count >= _count.Min && DescribeUnreadScopeShape(snapshot) is { } unreadScope)
-                return AssertionResult.Failed(BuildChainFailureMessage(unreadScope, snapshot));
 
             if (matches.Count > _count.Max)
             {

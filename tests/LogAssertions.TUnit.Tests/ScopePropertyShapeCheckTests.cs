@@ -93,6 +93,51 @@ internal sealed class ScopePropertyShapeCheckTests
         await Assert.That(reported!.Message).Contains("WithScopeProperty key \"Tenant\"", StringComparison.Ordinal);
     }
 
+    /// <summary>A conjunction passed to <c>WithFilter</c> is searched for its scope-property check as well.</summary>
+    [Test]
+    public async Task HasLogged_WrongShapeScopeInsideConjunction_NamesTheUnreadShape(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var collector = ScopedStrings("Tenant", "acme");
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged()
+            .WithFilter(LogFilter.All(LogFilter.All(LogFilter.WithScopeProperty("Tenant", "acme")), LogFilter.Containing("m", StringComparison.Ordinal)))
+            .Once());
+
+        await Assert.That(failure!.Message).Contains("WithScopeProperty key \"Tenant\"", StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains("Dictionary`2", StringComparison.Ordinal);
+    }
+
+    /// <summary>A sequence step with <c>WithScopeProperty</c> on a key only in an unread shape fails with the shape headline.</summary>
+    [Test]
+    public async Task HasLoggedSequence_WrongShapeScope_NamesTheUnreadShape(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var collector = ScopedStrings("Tenant", "acme");
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLoggedSequence()
+            .WithScopeProperty("Tenant", "acme"));
+
+        await Assert.That(failure!.Message).Contains("WithScopeProperty key \"Tenant\"", StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains("Dictionary`2", StringComparison.Ordinal);
+    }
+
+    /// <summary>A <c>WillLog</c> wait that is canceled names the unread shape after the headline.</summary>
+    [Test]
+    public async Task WillLog_CanceledWithWrongShapeScope_NamesTheUnreadShape(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var collector = ScopedStrings("Tenant", "acme");
+        using CancellationTokenSource canceled = new();
+        await canceled.CancelAsync();
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).WillLog(TimeSpan.FromSeconds(30), canceled.Token)
+            .WithScopeProperty("Tenant", "acme").Once());
+
+        await Assert.That(failure!.Message).Contains("the wait was canceled: WithScopeProperty key \"Tenant\"", StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains("Dictionary`2", StringComparison.Ordinal);
+    }
+
     /// <summary>Returns a failed assertion, or <see langword="null"/> when it passed.</summary>
     /// <param name="action">The assertion.</param>
     /// <returns>The exception.</returns>
