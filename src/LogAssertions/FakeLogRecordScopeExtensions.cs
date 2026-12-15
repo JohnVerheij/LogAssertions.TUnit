@@ -250,7 +250,7 @@ public static class FakeLogRecordScopeExtensions
             element = element.GetElementType()!;
         }
 
-        return TypeName(element) + brackets;
+        return TypeName(element) + brackets.ToString();
     }
 
     /// <summary>Returns the brackets of the array type <paramref name="type"/>: <c>[]</c> for a one-dimensional array
