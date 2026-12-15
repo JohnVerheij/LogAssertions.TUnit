@@ -189,15 +189,15 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     /// <returns>The explanation, or <see langword="null"/>.</returns>
     private protected string? DescribeUnreachableKey(IReadOnlyList<FakeLogRecord> snapshot) => PropertyKeyCheck.Describe(_filters, snapshot);
 
-    /// <summary>Returns <paramref name="headline"/> of a failure with too few matches, followed on the next line by how
-    /// many captured records carry a <c>WithScopeProperty</c> key of the chain in a scope shape the filter does not
-    /// read, when any do. Called only once the assertion has failed; reads scopes only, never a filter of the
-    /// chain.</summary>
+    /// <summary>Returns <paramref name="headline"/> of a failure with too few matches, or of one in place of the count,
+    /// followed, one line per key, by how many captured records carry each <c>WithScopeProperty</c> key of the chain in
+    /// a scope shape the filter does not read, for the keys any record carries so. Called only once the assertion has
+    /// failed; reads scopes only, never a filter of the chain.</summary>
     /// <param name="headline">The headline of the failure.</param>
     /// <param name="snapshot">The collected records.</param>
-    /// <returns>The headline, with the line when there is one.</returns>
+    /// <returns>The headline, with the lines when there are any.</returns>
     private protected string WithUnreadScopeShape(string headline, IReadOnlyList<FakeLogRecord> snapshot)
-        => ScopePropertyShapeCheck.Describe(_filters, snapshot) is { } unread ? headline + Environment.NewLine + unread : headline;
+        => ScopePropertyShapeCheck.WithLines(headline, _filters, snapshot);
 
     /// <summary>The filters of the whole chain, for the notes under the records of a failure; a sequence gives the
     /// filters of all its steps.</summary>

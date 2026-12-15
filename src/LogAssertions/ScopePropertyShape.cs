@@ -21,9 +21,11 @@ namespace LogAssertions;
 /// </summary>
 internal static class ScopePropertyShape
 {
-    /// <summary>What the exporters do with a scope, a fact (not the reason of a failure).</summary>
+    /// <summary>What the exporters do with a scope, a fact (not the reason of a failure): the OTLP exporter of
+    /// OpenTelemetry reads any other scope as one pair under an empty key, which it leaves out, and the JSON console
+    /// formatter writes any other scope as its text.</summary>
     internal const string ExportedShape =
-        "OpenTelemetry and the JSON console formatter export a scope as properties only when it is an IEnumerable<KeyValuePair<string, object?>>; they write any other scope as one text value.";
+        "The OpenTelemetry OTLP exporter and the JSON console formatter export a scope as properties only when it is an IEnumerable<KeyValuePair<string, object?>>; the OTLP exporter leaves any other scope out, and the JSON console formatter writes it as one text value.";
 
     /// <summary>What to log instead.</summary>
     internal const string SuggestMaterializedObjectPairs =
@@ -120,13 +122,13 @@ internal static class ScopePropertyShape
     /// <param name="key">The key.</param>
     /// <returns>The scope type name, or <see langword="null"/>.</returns>
     private static string? UnreadShapeTypeName(object? scope, string key)
-        => scope is not (null or IEnumerable<KeyValuePair<string, object?>>) && ListedType(scope.GetType()) is { } listed && HoldsTextKey(scope, key)
+        => scope is IEnumerable shape and not IEnumerable<KeyValuePair<string, object?>> && ListedType(shape.GetType()) is { } listed && HoldsTextKey(shape, key)
             ? FakeLogRecordScopeExtensions.TypeName(listed)
             : null;
 
     /// <summary>Returns the public type to name <paramref name="type"/> by when reading its elements runs library code
-    /// alone, or <see langword="null"/>: an array, a <see cref="Hashtable"/>, exactly a type of
-    /// <see cref="LibraryCollections"/> (<see cref="List{T}"/>, <see cref="Dictionary{TKey, TValue}"/>,
+    /// alone, or <see langword="null"/>: an array of any rank and lower bound, a <see cref="Hashtable"/>, exactly a type
+    /// of <see cref="LibraryCollections"/> (<see cref="List{T}"/>, <see cref="Dictionary{TKey, TValue}"/>,
     /// <see cref="SortedDictionary{TKey, TValue}"/>, <see cref="SortedList{TKey, TValue}"/>,
     /// <see cref="ConcurrentDictionary{TKey, TValue}"/>, <see cref="ImmutableArray{T}"/>, <see cref="ImmutableList{T}"/>,
     /// <see cref="ImmutableDictionary{TKey, TValue}"/>, <see cref="ImmutableSortedDictionary{TKey, TValue}"/>), or a frozen
@@ -150,28 +152,53 @@ internal static class ScopePropertyShape
         return null;
     }
 
-    /// <summary>Returns <see langword="true"/> when the key/value shape <paramref name="scope"/> holds a key that is the
-    /// text <paramref name="key"/>: a dictionary's keys are compared only when they are texts, and a collection's
-    /// <c>KeyValuePair&lt;string, string?&gt;</c> keys always are; no key is formatted, hashed or compared by its own code.
-    /// A shape whose reading throws <see cref="InvalidOperationException"/> holds no key.</summary>
-    /// <param name="scope">The scope, of a type <see cref="ListedType"/> lists.</param>
+    /// <summary>Returns <see langword="true"/> when the key/value shape <paramref name="shape"/> holds a key that is the
+    /// text <paramref name="key"/>: a dictionary by its keys, compared only when they are texts; any other listed type
+    /// (an array, a list) by its elements that are <c>KeyValuePair&lt;string, string?&gt;</c> or
+    /// <c>KeyValuePair&lt;string, object?&gt;</c> pairs, whose keys always are. No key is formatted, hashed or compared by
+    /// its own code. A shape whose reading throws <see cref="InvalidOperationException"/> holds no key.</summary>
+    /// <param name="shape">The scope, of a type <see cref="ListedType"/> lists.</param>
     /// <param name="key">The key.</param>
     /// <returns><see langword="true"/> when the shape holds the key.</returns>
-    private static bool HoldsTextKey(object scope, string key)
+    private static bool HoldsTextKey(IEnumerable shape, string key)
     {
         try
         {
-            return scope switch
-            {
-                IDictionary dictionary => DictionaryHoldsTextKey(dictionary, key),
-                IEnumerable<KeyValuePair<string, string?>> pairs => pairs.Any(pair => string.Equals(pair.Key, key, StringComparison.Ordinal)),
-                _ => false,
-            };
+            return shape is IDictionary dictionary ? DictionaryHoldsTextKey(dictionary, key) : ElementsHoldTextKey(shape, key);
         }
         catch (InvalidOperationException)
         {
             return false;
         }
+    }
+
+    /// <summary>Returns <see langword="true"/> when an element of <paramref name="elements"/> is a
+    /// <c>KeyValuePair&lt;string, string?&gt;</c> or <c>KeyValuePair&lt;string, object?&gt;</c> whose key is the text
+    /// <paramref name="key"/>. The elements are read through the non-generic enumerator, which every listed collection
+    /// has, also an array of more than one dimension or with a lower bound other than zero (only a one-dimensional array
+    /// with a lower bound of zero has the generic one). A collection of <c>KeyValuePair&lt;string, object?&gt;</c> pairs
+    /// that <c>WithScopeProperty</c> reads, such as a one-dimensional <c>KeyValuePair&lt;string, object?&gt;[]</c>, is a
+    /// pair scope and never reaches here; such pairs in another array, or among the elements of a wider type (an
+    /// <c>object[]</c>, a <c>List&lt;object&gt;</c>), are a shape it does not read. Other elements, such as the arrays of
+    /// a jagged array, hold no key.</summary>
+    /// <param name="elements">The collection, of a type <see cref="ListedType"/> lists.</param>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="true"/> when an element is a pair with the key.</returns>
+    private static bool ElementsHoldTextKey(IEnumerable elements, string key)
+    {
+        foreach (var element in elements)
+        {
+            var held = element switch
+            {
+                KeyValuePair<string, string?> text => text.Key,
+                KeyValuePair<string, object?> pair => pair.Key,
+                _ => null,
+            };
+            if (string.Equals(held, key, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>Returns <see langword="true"/> when <paramref name="dictionary"/> holds a key that is the text

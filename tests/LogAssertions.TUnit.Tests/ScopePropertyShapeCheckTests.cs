@@ -6,20 +6,22 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LogAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
+using TUnit.Assertions.Core;
 using TUnit.Assertions.Exceptions;
 
 namespace LogAssertions.TUnit.Tests;
 
 /// <summary>
 /// Pins the scope-shape diagnosis of <c>WithScopeProperty</c> on the fluent chain (v0.19.0): it only adds to a failure
-/// (a line after the headline of a failure with too few matches, a note under each listed record), never changes
-/// whether an assertion passes, never runs a filter or predicate of the test, and never throws for a scope it cannot
-/// read. Every outcome is the one of v0.18.0.
+/// (a line per key after the headline of a failure with too few matches or of one in place of the count, a note under
+/// each listed record), never changes whether an assertion passes, never runs a filter or predicate of the test, and
+/// never throws for a scope it cannot read. Every outcome is the one of v0.18.0.
 /// </summary>
 [Timeout(10_000)]
 internal sealed class ScopePropertyShapeCheckTests
@@ -29,7 +31,7 @@ internal sealed class ScopePropertyShapeCheckTests
 
     /// <summary>What a failure says of the exporters.</summary>
     private const string Exported =
-        "OpenTelemetry and the JSON console formatter export a scope as properties only when it is an IEnumerable<KeyValuePair<string, object?>>; they write any other scope as one text value.";
+        "The OpenTelemetry OTLP exporter and the JSON console formatter export a scope as properties only when it is an IEnumerable<KeyValuePair<string, object?>>; the OTLP exporter leaves any other scope out, and the JSON console formatter writes it as one text value.";
 
     /// <summary>The line for one <c>Dictionary&lt;string, string&gt;</c> record carrying <c>Tenant</c>.</summary>
     private const string TenantLine =
@@ -39,6 +41,32 @@ internal sealed class ScopePropertyShapeCheckTests
     /// <summary>The note under a record that carries <c>Tenant</c> in a <c>Dictionary&lt;string, string&gt;</c>.</summary>
     private const string TenantNote =
         "scope key \"Tenant\" is carried in Dictionary<string, string>, which WithScopeProperty does not read; it may also be carried as a pair. " + Suggest;
+
+    /// <summary>The definition of <c>Item {ItemId} failed</c>, whose records share their keys.</summary>
+    private static readonly LogDefinition ItemFailed =
+        LogDefinition.Create(new EventId(9, "ItemFailed"), LogLevel.Warning, "Item {ItemId} failed", ["ItemId"]);
+
+    /// <summary>Returns the line for <paramref name="key"/> carried by one record in a
+    /// <c>Dictionary&lt;string, string&gt;</c>.</summary>
+    /// <param name="key">The scope key.</param>
+    /// <returns>The line.</returns>
+    private static string LineFor(string key)
+        => "WithScopeProperty key \"" + key + "\": 1 captured record(s) carry it in a scope of type Dictionary<string, string>, which WithScopeProperty does not read; a record may also carry it as a pair. "
+            + Exported + " " + Suggest;
+
+    /// <summary>Logs two records of <see cref="ItemFailed"/>: one in a pair scope with <c>Tenant</c>, one in a
+    /// <c>Dictionary&lt;string, string&gt;</c> scope with <c>Tenant</c>.</summary>
+    /// <returns>The collector.</returns>
+    private static FakeLogCollector ItemFailedInBothShapes()
+    {
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+            TestLogMessages.ItemFailed(logger, "A-1");
+        using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+            TestLogMessages.ItemFailed(logger, "A-2");
+        return collector;
+    }
 
     /// <summary>Logs one record inside a <c>Dictionary&lt;string, string&gt;</c> scope.</summary>
     /// <param name="key">The scope key.</param>
@@ -271,23 +299,29 @@ internal sealed class ScopePropertyShapeCheckTests
         await Assert.That(withPairs.Message).DoesNotContain("carried in", StringComparison.Ordinal);
     }
 
-    /// <summary>A failed any-order group gets the line for the key of its own sub-step.</summary>
+    /// <summary>A failed any-order group gets a line for each key of all its sub-steps, each key once, in sub-step order,
+    /// right after its sub-step lines.</summary>
     [Test]
-    public async Task HasLoggedSequence_FailedAnyOrderGroup_AddsLineForItsSubStep(CancellationToken cancellationToken)
+    public async Task HasLoggedSequence_FailedAnyOrderGroup_AddsLinesForTheKeysOfItsSubSteps(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         FakeLogCollector collector = new();
         FakeLogger logger = new(collector, "Category");
         DirectLog.Write(logger, "start");
-        using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+        using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme", ["Region"] = "eu" }))
             DirectLog.Write(logger, "b");
 
         var failure = await CatchAsync(async () => await Assert.That(collector).HasLoggedSequence()
             .Containing("start", StringComparison.Ordinal)
-            .ThenAnyOrder(s => s.Containing("b", StringComparison.Ordinal), s => s.WithScopeProperty("Tenant")));
+            .ThenAnyOrder(
+                s => s.Containing("b", StringComparison.Ordinal).WithScopeProperty("Tenant"),
+                s => s.WithScopeProperty("Region"),
+                s => s.WithScopeProperty("Tenant", "acme")));
 
         await Assert.That(failure!.Message).Contains("but Any-order group 2 did not match", StringComparison.Ordinal);
-        await Assert.That(failure.Message).Contains(Environment.NewLine + TenantLine, StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains(
+            "[3] Scope Tenant = acme" + Environment.NewLine + TenantLine + Environment.NewLine + LineFor("Region") + Environment.NewLine + Environment.NewLine + "Captured records",
+            StringComparison.Ordinal);
         await Assert.That(failure.Message).Contains(TenantNote, StringComparison.Ordinal);
     }
 
@@ -622,9 +656,10 @@ internal sealed class ScopePropertyShapeCheckTests
         await Assert.That(failure.Message).Contains(TenantNote, StringComparison.Ordinal);
     }
 
-    /// <summary>When several scope keys of the chain are in an unread shape, the line is the first key's.</summary>
+    /// <summary>Each scope key of the chain that records carry in an unread shape gets a line of its own, in chain order,
+    /// a key checked twice once; a key no record carries so gets none.</summary>
     [Test]
-    public async Task HasLogged_EveryScopeKeyInAnUnreadShape_LineForTheFirst(CancellationToken cancellationToken)
+    public async Task HasLogged_EveryScopeKeyInAnUnreadShape_LinePerKey(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         FakeLogCollector collector = new();
@@ -632,11 +667,96 @@ internal sealed class ScopePropertyShapeCheckTests
         using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["A"] = "1", ["B"] = "2" }))
             DirectLog.Write(logger, "m");
 
-        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("A").WithScopeProperty("B", "2"));
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged()
+            .WithScopeProperty("A").WithScopeProperty("C").WithScopeProperty("B", "2").WithScopeProperty("A", "1"));
 
         await Assert.That(failure!.Message).Contains(
-            "WithScopeProperty key \"A\": 1 captured record(s) carry it in",
+            "but 0 record(s) matched" + Environment.NewLine + LineFor("A") + Environment.NewLine + LineFor("B") + Environment.NewLine,
             StringComparison.Ordinal);
+        await Assert.That(failure.Message.Split("WithScopeProperty key \"A\":").Length).IsEqualTo(2);
+        await Assert.That(failure.Message).DoesNotContain("WithScopeProperty key \"C\"", StringComparison.Ordinal);
+    }
+
+    /// <summary>A failure that names a <c>WithProperty</c> key no record of the matched definition carries stands in place
+    /// of the count, so it gets the lines too, right after the explanation, on <c>HasLogged</c>, on <c>WillLog</c> (when
+    /// the wait times out, and when enough records matched) and on <c>HasLoggedSequence</c> (for the keys of the step
+    /// that names it, every sub-step of an any-order group); <c>HasNotLogged</c> gets none, and a step without a scope
+    /// key gets none either.</summary>
+    [Test]
+    public async Task UnreachablePropertyKey_AddsTheLines(CancellationToken cancellationToken)
+    {
+        const string Typo = "WithProperty key \"Typo\" is carried by none of the 2 record(s) of the matched definition ItemFailed#9 \"Item {ItemId} failed\" (their keys: ItemId)";
+        var collector = ItemFailedInBothShapes();
+        var clock = new ManualTimeProvider();
+        var context = new AssertionContext<FakeLogCollector>(collector, new StringBuilder("Assert.That(collector)"));
+        var timedOut = CatchAsync(async () => await new WillLogAssertion(context, TimeSpan.FromSeconds(5), clock, cancellationToken)
+            .Matching(ItemFailed).WithProperty("Typo", "A-1").WithScopeProperty("Tenant"));
+        await clock.WaitForTimerAsync(cancellationToken);
+        clock.Advance(TimeSpan.FromSeconds(5));
+
+        var counted = await CatchAsync(async () => await Assert.That(collector).HasLogged()
+            .Matching(ItemFailed).WithProperty("Typo", "A-1").WithScopeProperty("Tenant"));
+        var enough = await CatchAsync(async () => await Assert.That(collector).WillLog(TimeSpan.FromSeconds(30), cancellationToken)
+            .Matching(ItemFailed).WithProperty("Typo", (string?)null).WithScopeProperty("Tenant"));
+        var step = await CatchAsync(async () => await Assert.That(collector).HasLoggedSequence()
+            .Matching(ItemFailed).WithProperty("Typo", "A-1").WithScopeProperty("Tenant"));
+        var group = await CatchAsync(async () => await Assert.That(collector).HasLoggedSequence()
+            .ThenAnyOrder(static s => s.Matching(ItemFailed).WithProperty("Typo", "A-1"), static s => s.WithScopeProperty("Tenant")));
+        var otherStep = await CatchAsync(async () => await Assert.That(collector).HasLoggedSequence()
+            .WithScopeProperty("Tenant").Then().Matching(ItemFailed).WithProperty("Typo", "A-1"));
+        var absent = await CatchAsync(async () => await Assert.That(collector).HasNotLogged()
+            .Matching(ItemFailed).WithProperty("Typo", "A-1").WithScopeProperty("Tenant"));
+
+        await Assert.That((await timedOut)!.Message).Contains(
+            "the wait timed out after 00:00:05: " + Typo + Environment.NewLine + TenantLine, StringComparison.Ordinal);
+        foreach (var failure in new[] { counted, enough, step, group })
+            await Assert.That(failure!.Message).Contains(Typo + Environment.NewLine + TenantLine, StringComparison.Ordinal);
+        foreach (var failure in new[] { otherStep, absent })
+        {
+            await Assert.That(failure!.Message).Contains(Typo, StringComparison.Ordinal);
+            await Assert.That(failure.Message).DoesNotContain("WithScopeProperty key", StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A <c>WillLog</c> chain whose levels all sit below the capture floor fails at once, as no record it matches
+    /// can have been captured: a failure with too few matches, so it gets the line after the floor's explanation, as the
+    /// count of <c>HasLogged</c> does.</summary>
+    [Test]
+    public async Task WillLog_BelowTheCaptureFloor_AddsTheLine(CancellationToken cancellationToken)
+    {
+        using var capture = LogCollectorBuilder.Create(LogLevel.Information);
+        var logger = capture.CreateLogger("Category");
+        using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+            DirectLog.Write(logger, "m");
+
+        var failure = await CatchAsync(async () => await Assert.That(capture.Collector).WillLog(TimeSpan.FromSeconds(30), cancellationToken)
+            .AtLevel(LogLevel.Debug).WithScopeProperty("Tenant"));
+
+        await Assert.That(failure!.Message).Contains(
+            "so no such record was captured. Lower the capture floor (the minimum level passed to LogCollectorBuilder.Create, CreateTeed, AddFakeLogging or AddTeedFakeLogging) or assert at a captured level."
+            + Environment.NewLine + TenantLine,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>A key carried in an array of more than one dimension is named in the line and the note.</summary>
+    [Test]
+    public async Task HasLogged_KeyInAMultidimensionalArray_NamedInTheLineAndTheNote(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var square = Array.CreateInstance(typeof(KeyValuePair<string, string>), 1, 1);
+        square.SetValue(new KeyValuePair<string, string>("Tenant", "acme"), 0, 0);
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(square))
+            DirectLog.Write(logger, "m");
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("Tenant"));
+
+        await Assert.That(failure!.Message).Contains(
+            "WithScopeProperty key \"Tenant\": 1 captured record(s) carry it in a scope of type KeyValuePair<string, string>[,], which WithScopeProperty does not read;",
+            StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains(
+            "scope key \"Tenant\" is carried in KeyValuePair<string, string>[,], which WithScopeProperty does not read;", StringComparison.Ordinal);
     }
 
     /// <summary>A conjunction passed to <c>WithFilter</c> is searched for its scope-property check as well.</summary>

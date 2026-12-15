@@ -275,6 +275,82 @@ internal sealed class ScopePropertyShapeTests
         await Assert.That(ScopePropertyShape.UnreadShapeNote(numbers, "Tenant")).IsNull();
     }
 
+    /// <summary>An array, whatever its rank and lower bound, and a list are read through the non-generic enumerator every
+    /// array has, by their <c>KeyValuePair&lt;string, string?&gt;</c> and <c>KeyValuePair&lt;string, object?&gt;</c>
+    /// elements, also after elements of another key or type, and named as C# writes them (<c>[*]</c> for one dimension
+    /// with a lower bound other than zero, which C# cannot write); <c>GetScopeValue</c> names them too.</summary>
+    [Test]
+    public async Task UnreadShapeNote_ArraysOfAnyRankAndListsByTheirPairs_NamedAndRead(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        KeyValuePair<object, string>[] cases =
+        [
+            new(new[] { new KeyValuePair<string, string>("Other", "x"), new("Tenant", "acme") }, "KeyValuePair<string, string>[]"),
+            new(Filled(typeof(KeyValuePair<string, string>), [1, 2], null, new KeyValuePair<string, string>("Other", "x"), new KeyValuePair<string, string>("Tenant", "acme")), "KeyValuePair<string, string>[,]"),
+            new(Filled(typeof(KeyValuePair<string, object>), [1, 1], null, new KeyValuePair<string, object?>("Tenant", 7)), "KeyValuePair<string, object>[,]"),
+            new(Filled(typeof(KeyValuePair<string, string>), [1], [1], new KeyValuePair<string, string>("Tenant", "acme")), "KeyValuePair<string, string>[*]"),
+            new(Filled(typeof(KeyValuePair<string, object>), [1], [1], new KeyValuePair<string, object?>("Tenant", 7)), "KeyValuePair<string, object>[*]"),
+            new(new object[] { 7, new KeyValuePair<string, string>("Tenant", "acme") }, "object[]"),
+            new(new List<object> { "x", new KeyValuePair<string, object?>("Tenant", 7) }, "List<object>"),
+        ];
+        var square = InScope(cases[1].Key);
+
+        var missing = await Assert.That(() => square.GetScopeValue<object>("Tenant")).Throws<KeyNotFoundException>();
+
+        foreach (var (scope, name) in cases)
+            await Assert.That(ScopePropertyShape.UnreadShapeNote(InScope(scope), "Tenant")).IsEqualTo(NoteIn(name));
+        await Assert.That(missing!.Message).Contains("a scope of type KeyValuePair<string, string>[,] carries it", StringComparison.Ordinal);
+    }
+
+    /// <summary>An array or a list holds no key when no element is a pair with it: a jagged array (its elements are
+    /// arrays), an array of pairs with a <see langword="null"/> key, an array or a list of texts; a scope that is no
+    /// collection holds none either. A one-dimensional <c>KeyValuePair&lt;string, object?&gt;[]</c> is a pair scope, read
+    /// by <c>WithScopeProperty</c>, so never by the notes.</summary>
+    [Test]
+    public async Task UnreadShapeNote_ArraysWithoutAPairOfTheKey_ReturnNull(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        object[] scopes =
+        [
+            new[] { new[] { new KeyValuePair<string, string>("Tenant", "acme") } },
+            Filled(typeof(KeyValuePair<string, string>), [1, 1], null),
+            new object[] { "Tenant" },
+            new List<object> { "Tenant" },
+            42,
+            new[] { new KeyValuePair<string, object?>("Tenant", "acme") },
+        ];
+
+        foreach (var scope in scopes)
+            await Assert.That(ScopePropertyShape.UnreadShapeNote(InScope(scope), "Tenant")).IsNull();
+        await Assert.That(InScope(scopes[^1]).GetScopeValue<string>("Tenant")).IsEqualTo("acme");
+    }
+
+    /// <summary>Creates an array of <paramref name="elementType"/> with the given lengths and lower bounds, its first
+    /// elements, in row order, set to <paramref name="elements"/>.</summary>
+    /// <param name="elementType">The element type.</param>
+    /// <param name="lengths">The length of each dimension.</param>
+    /// <param name="lowerBounds">The lower bound of each dimension; zero for each when <see langword="null"/>.</param>
+    /// <param name="elements">The first elements.</param>
+    /// <returns>The array.</returns>
+    private static Array Filled(Type elementType, int[] lengths, int[]? lowerBounds, params object[] elements)
+    {
+        var array = Array.CreateInstance(elementType, lengths, lowerBounds ?? new int[lengths.Length]);
+        var index = new int[lengths.Length];
+        for (var i = 0; i < elements.Length; i++)
+        {
+            var rest = i;
+            for (var dimension = lengths.Length - 1; dimension >= 0; dimension--)
+            {
+                index[dimension] = array.GetLowerBound(dimension) + (rest % lengths[dimension]);
+                rest /= lengths[dimension];
+            }
+
+            array.SetValue(elements[i], index);
+        }
+
+        return array;
+    }
+
     /// <summary>Returns the note for <c>Tenant</c> carried in a scope of type <paramref name="type"/>.</summary>
     /// <param name="type">The scope type name.</param>
     /// <returns>The note.</returns>
@@ -343,7 +419,8 @@ internal sealed class ScopePropertyShapeTests
     }
 
     /// <summary>Types are named as C# writes them: keywords, nullable value types, arrays (also of more than one
-    /// dimension), generic types with their arguments, and other types by their name.</summary>
+    /// dimension; one dimension with a lower bound other than zero, which C# cannot write, as <c>[*]</c>), generic types
+    /// with their arguments, and other types by their name.</summary>
     [Test]
     public async Task TypeName_WritesTypesAsCSharpDoes(CancellationToken cancellationToken)
     {
@@ -354,6 +431,8 @@ internal sealed class ScopePropertyShapeTests
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(object))).IsEqualTo("object");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(KeyValuePair<string, string>[]))).IsEqualTo("KeyValuePair<string, string>[]");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(int[,]))).IsEqualTo("int[,]");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(int[,,]))).IsEqualTo("int[,,]");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(Array.CreateInstance(typeof(int), [1], [1]).GetType())).IsEqualTo("int[*]");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(Dictionary<string, List<int?>>))).IsEqualTo("Dictionary<string, List<int?>>");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(DateTimeOffset))).IsEqualTo("DateTimeOffset");
     }

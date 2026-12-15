@@ -190,7 +190,8 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
         return Task.FromResult(RememberFailure(Decide(metadata)));
     }
 
-    /// <summary>Checks the source and the chain's property keys, then evaluates the collector.</summary>
+    /// <summary>Checks the source and the chain's property keys, then evaluates the collector. A property key that the
+    /// records cannot carry fails in place of the count, with the lines of the scope keys in unread shapes.</summary>
     /// <param name="metadata">The evaluation of the assertion source.</param>
     /// <returns>The outcome.</returns>
     private AssertionResult Decide(EvaluationMetadata<FakeLogCollector> metadata)
@@ -203,7 +204,7 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
 
         var snapshot = collector.GetSnapshot();
         return DescribeUnreachableKey(snapshot) is { } unreachable
-            ? AssertionResult.Failed(unreachable)
+            ? AssertionResult.Failed(WithUnreadScopeShape(unreachable, snapshot))
             : Evaluate(collector, snapshot);
     }
 

@@ -157,8 +157,9 @@ public static class FakeLogRecordScopeExtensions
     /// <summary>Returns the name of <paramref name="type"/> as C# writes it: its keyword where it has one
     /// (<see langword="int"/>, <see langword="string"/>, <see langword="object"/>), <c>long?</c> for a nullable value
     /// type, <c>List&lt;int&gt;</c> for a
-    /// generic type, <c>KeyValuePair&lt;string, string&gt;[]</c> for an array. Also names the scope type of the
-    /// scope-shape messages.</summary>
+    /// generic type, <c>KeyValuePair&lt;string, string&gt;[]</c> for an array (<c>[,]</c> for two dimensions). A
+    /// one-dimensional array with a lower bound other than zero, a type C# cannot write, is named as .NET names it:
+    /// <c>KeyValuePair&lt;string, string&gt;[*]</c>. Also names the scope type of the scope-shape messages.</summary>
     /// <param name="type">The type.</param>
     /// <returns>The name.</returns>
     internal static string TypeName(Type type)
@@ -170,7 +171,7 @@ public static class FakeLogRecordScopeExtensions
             return TypeName(underlying) + "?";
 
         if (type.IsArray)
-            return TypeName(type.GetElementType()!) + "[" + new string(',', type.GetArrayRank() - 1) + "]";
+            return TypeName(type.GetElementType()!) + ArrayBrackets(type);
 
         if (!type.IsGenericType)
             return type.Name;
@@ -180,6 +181,20 @@ public static class FakeLogRecordScopeExtensions
         for (var i = 0; i < arguments.Length; i++)
             names[i] = TypeName(arguments[i]);
         return type.Name.Split('`')[0] + "<" + string.Join(", ", names) + ">";
+    }
+
+    /// <summary>Returns the brackets of the array type <paramref name="type"/>: <c>[]</c> for a one-dimensional array
+    /// with a lower bound of zero, <c>[*]</c> for a one-dimensional array of another kind, <c>[,]</c> for two
+    /// dimensions, and a comma more for each further dimension.</summary>
+    /// <param name="type">The array type.</param>
+    /// <returns>The brackets.</returns>
+    private static string ArrayBrackets(Type type)
+    {
+        if (type.IsSZArray)
+            return "[]";
+
+        var rank = type.GetArrayRank();
+        return rank is 1 ? "[*]" : "[" + new string(',', rank - 1) + "]";
     }
 
     /// <summary>Returns the message for a key that no scope carries, with the keys the scopes do carry.</summary>
