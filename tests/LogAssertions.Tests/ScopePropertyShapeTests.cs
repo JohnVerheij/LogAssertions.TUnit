@@ -509,6 +509,11 @@ internal sealed class ScopePropertyShapeTests
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(int[,]))).IsEqualTo("int[,]");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(int[,,]))).IsEqualTo("int[,,]");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(Array.CreateInstance(typeof(int), [1], [1]).GetType())).IsEqualTo("int[*]");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(int[][]))).IsEqualTo("int[][]");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(int[][,]))).IsEqualTo("int[][,]");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(int[,][]))).IsEqualTo("int[,][]");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(int?[][,,][]))).IsEqualTo("int?[][,,][]");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(List<int[][,]>[,]))).IsEqualTo("List<int[][,]>[,]");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(Dictionary<string, List<int?>>))).IsEqualTo("Dictionary<string, List<int?>>");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(DateTimeOffset))).IsEqualTo("DateTimeOffset");
     }

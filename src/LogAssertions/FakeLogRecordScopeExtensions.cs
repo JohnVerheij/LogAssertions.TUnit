@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Text;
 using Microsoft.Extensions.Logging.Testing;
 
 namespace LogAssertions;
@@ -170,7 +171,8 @@ public static class FakeLogRecordScopeExtensions
     /// (<see langword="int"/>, <see langword="string"/>, <see langword="object"/>), <c>long?</c> for a nullable value
     /// type, <c>List&lt;int&gt;</c> for a generic type, <c>(int, string)</c> for a value tuple of two to seven elements,
     /// <c>Outer&lt;int&gt;.Inner</c> for a nested type (each type argument with the type that declares it), and
-    /// <c>KeyValuePair&lt;string, string&gt;[]</c> for an array (<c>[,]</c> for two dimensions). A type C# also names by a
+    /// <c>KeyValuePair&lt;string, string&gt;[]</c> for an array (<c>[,]</c> for two dimensions, <c>int[][,]</c> for an
+    /// array of <c>int[,]</c>). A type C# also names by a
     /// keyword that is not one of those keeps its .NET name, which C# accepts as well: <c>IntPtr</c> (<see langword="nint"/>). The
     /// one name C# does not accept is that of a one-dimensional array with a lower bound other than zero, a type C# cannot
     /// write, named as .NET names it: <c>KeyValuePair&lt;string, string&gt;[*]</c>. Also names the scope type of the
@@ -186,7 +188,7 @@ public static class FakeLogRecordScopeExtensions
             return TypeName(underlying) + "?";
 
         if (type.IsArray)
-            return TypeName(type.GetElementType()!) + ArrayBrackets(type);
+            return ArrayName(type);
 
         Type[] arguments = type.IsGenericType ? type.GetGenericArguments() : [];
         return type.IsGenericType && Tuples.Contains(type.GetGenericTypeDefinition())
@@ -231,6 +233,24 @@ public static class FakeLogRecordScopeExtensions
         for (var i = 0; i < count; i++)
             names[i] = TypeName(types[start + i]);
         return string.Join(", ", names);
+    }
+
+    /// <summary>Returns the name of the array type <paramref name="type"/>: the element type that is not an array, then
+    /// the brackets of each array from the outer to the inner one, the order C# writes them in: an array of
+    /// <c>int[,]</c> is <c>int[][,]</c>.</summary>
+    /// <param name="type">The array type.</param>
+    /// <returns>The name.</returns>
+    private static string ArrayName(Type type)
+    {
+        var brackets = new StringBuilder();
+        var element = type;
+        while (element.IsArray)
+        {
+            brackets.Append(ArrayBrackets(element));
+            element = element.GetElementType()!;
+        }
+
+        return TypeName(element) + brackets;
     }
 
     /// <summary>Returns the brackets of the array type <paramref name="type"/>: <c>[]</c> for a one-dimensional array
