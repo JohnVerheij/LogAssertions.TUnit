@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -25,15 +27,18 @@ internal sealed class ScopePropertyShapeCheckTests
     /// <summary>What a failure advises to log instead.</summary>
     private const string Suggest = "Use Dictionary<string, object?> (or a list of KeyValuePair<string, object?> pairs) for the scope.";
 
+    /// <summary>What a failure says of the exporters.</summary>
+    private const string Exported =
+        "OpenTelemetry and the JSON console formatter export a scope as properties only when it is an IEnumerable<KeyValuePair<string, object?>>; they write any other scope as one text value.";
+
     /// <summary>The line for one <c>Dictionary&lt;string, string&gt;</c> record carrying <c>Tenant</c>.</summary>
     private const string TenantLine =
-        "WithScopeProperty key \"Tenant\": 1 captured record(s) carry it only in a scope of type Dictionary<string, string>, which WithScopeProperty does not read. "
-        + "OpenTelemetry and the JSON console formatter export a scope as structured properties only when it is an IEnumerable<KeyValuePair<string, object?>>; any other scope is written as one text value, so a match on another shape would pass in a test while production loses the property. "
-        + Suggest;
+        "WithScopeProperty key \"Tenant\": 1 captured record(s) carry it in a scope of type Dictionary<string, string>, which WithScopeProperty does not read; a record may also carry it as a pair. "
+        + Exported + " " + Suggest;
 
-    /// <summary>The note under a record that carries <c>Tenant</c> only in a <c>Dictionary&lt;string, string&gt;</c>.</summary>
+    /// <summary>The note under a record that carries <c>Tenant</c> in a <c>Dictionary&lt;string, string&gt;</c>.</summary>
     private const string TenantNote =
-        "scope key \"Tenant\" is carried only in Dictionary<string, string>, which WithScopeProperty does not read. " + Suggest;
+        "scope key \"Tenant\" is carried in Dictionary<string, string>, which WithScopeProperty does not read; it may also be carried as a pair. " + Suggest;
 
     /// <summary>Logs one record inside a <c>Dictionary&lt;string, string&gt;</c> scope.</summary>
     /// <param name="key">The scope key.</param>
@@ -128,8 +133,8 @@ internal sealed class ScopePropertyShapeCheckTests
         await Assert.That(reported.Message).Contains("matching: Scope Region present", StringComparison.Ordinal);
     }
 
-    /// <summary>T12: the value predicate of another scope check never runs for the diagnosis; the line counts the record
-    /// because it carries that check's key, a fact about the scopes.</summary>
+    /// <summary>T12: the value predicate of another scope check never runs for the diagnosis; the line states the fact
+    /// about the key in the unread shape.</summary>
     [Test]
     public async Task HasLogged_OtherCheckWithPredicate_PredicateNeverRun(CancellationToken cancellationToken)
     {
@@ -145,24 +150,25 @@ internal sealed class ScopePropertyShapeCheckTests
             .WithScopeProperty("A").WithScopeProperty("B", v => ++runs > 0 && ((string)v!).Length > 0));
 
         await Assert.That(failure!.Message).Contains(
-            "but 0 record(s) matched" + Environment.NewLine + "WithScopeProperty key \"A\": 1 captured record(s) that also carry the other WithScopeProperty keys asked for carry it only in a scope of type Dictionary<string, string>",
+            "but 0 record(s) matched" + Environment.NewLine + "WithScopeProperty key \"A\": 1 captured record(s) carry it in a scope of type Dictionary<string, string>",
             StringComparison.Ordinal);
         await Assert.That(runs).IsEqualTo(0);
     }
 
-    /// <summary>A record without another scope key of the chain is not counted in the line; the note under it, a fact
-    /// about its own scopes, stays.</summary>
+    /// <summary>The line and the note state facts about the scopes, not that a record would match: a record that lacks
+    /// another scope key of the chain still counts, and its note stays.</summary>
     [Test]
-    public async Task HasLogged_AnotherScopeKeyAbsent_NoLine_NoteStays(CancellationToken cancellationToken)
+    public async Task HasLogged_AnotherScopeKeyAbsent_LineAndNoteStateTheFact(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var collector = ScopedStrings("A", "1");
 
         var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("A").WithScopeProperty("B"));
 
-        await Assert.That(failure!.Message).Contains("but 0 record(s) matched" + Environment.NewLine + Environment.NewLine + "Captured records", StringComparison.Ordinal);
-        await Assert.That(failure.Message).DoesNotContain("WithScopeProperty key", StringComparison.Ordinal);
-        await Assert.That(failure.Message).Contains("scope key \"A\" is carried only in Dictionary<string, string>", StringComparison.Ordinal);
+        await Assert.That(failure!.Message).Contains(
+            "but 0 record(s) matched" + Environment.NewLine + "WithScopeProperty key \"A\": 1 captured record(s) carry it in a scope of type Dictionary<string, string>",
+            StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains("scope key \"A\" is carried in Dictionary<string, string>", StringComparison.Ordinal);
     }
 
     /// <summary>T15/T16: the guard idiom (a scope check, then a <c>Where</c> that reads another scope value) passes as in
@@ -182,10 +188,11 @@ internal sealed class ScopePropertyShapeCheckTests
         await Assert.That(collector).HasLogged().WithScopeProperty("Kind", "refund").Where(r => r.GetScopeValue<int>("OrderId") < 0).Never();
     }
 
-    /// <summary>T03/T03b/T03c: a pair scope whose reading throws (a default <c>ImmutableArray</c>) leaves the failure of
-    /// v0.18.0 as it is, without a claim about the key.</summary>
+    /// <summary>T03/T03b/T03c: a pair scope whose reading throws (a default <c>ImmutableArray</c>), never read by the
+    /// diagnosis, leaves the failure of v0.18.0 as it is; the record's unread shape is noted, and a failure with too few
+    /// matches adds the line.</summary>
     [Test]
-    public async Task UnreadablePairScope_FailuresAsBefore_NoClaim(CancellationToken cancellationToken)
+    public async Task UnreadablePairScope_FailuresAsBefore_UnreadShapeNoted(CancellationToken cancellationToken)
     {
         FakeLogCollector collector = new();
         FakeLogger logger = new(collector, "Category");
@@ -204,11 +211,11 @@ internal sealed class ScopePropertyShapeCheckTests
         var waited = await CatchAsync(async () => await Assert.That(collector).WillLog(TimeSpan.FromSeconds(5), cancellationToken)
             .AtLevel(LogLevel.Warning).WithScopeProperty("Tenant").Once());
 
-        await Assert.That(none!.Message).Contains("but 0 record(s) matched" + Environment.NewLine + Environment.NewLine, StringComparison.Ordinal);
+        await Assert.That(none!.Message).Contains("but 0 record(s) matched" + Environment.NewLine + TenantLine, StringComparison.Ordinal);
         await Assert.That(many!.Message).Contains("but 2 record(s) matched" + Environment.NewLine + Environment.NewLine, StringComparison.Ordinal);
         await Assert.That(waited!.Message).Contains("2 record(s) matched, more than the maximum of 1", StringComparison.Ordinal);
         foreach (var message in new[] { none.Message, many.Message, waited.Message })
-            await Assert.That(message).DoesNotContain("carried only in", StringComparison.Ordinal);
+            await Assert.That(message).Contains(TenantNote, StringComparison.Ordinal);
     }
 
     /// <summary>T05/T14: a sequence keeps its step failure; a failed step without a scope check gets no line and no
@@ -235,7 +242,7 @@ internal sealed class ScopePropertyShapeCheckTests
         foreach (var message in new[] { simple.Message, group.Message })
         {
             await Assert.That(message).DoesNotContain("WithScopeProperty key", StringComparison.Ordinal);
-            await Assert.That(message).DoesNotContain("carried only in", StringComparison.Ordinal);
+            await Assert.That(message).DoesNotContain("carried in", StringComparison.Ordinal);
         }
     }
 
@@ -261,7 +268,7 @@ internal sealed class ScopePropertyShapeCheckTests
         await Assert.That(withShape.Message).Contains(TenantNote, StringComparison.Ordinal);
         await Assert.That(withPairs!.Message).Contains("but Step 2 did not match", StringComparison.Ordinal);
         await Assert.That(withPairs.Message).DoesNotContain("WithScopeProperty key", StringComparison.Ordinal);
-        await Assert.That(withPairs.Message).DoesNotContain("carried only in", StringComparison.Ordinal);
+        await Assert.That(withPairs.Message).DoesNotContain("carried in", StringComparison.Ordinal);
     }
 
     /// <summary>A failed any-order group gets the line for the key of its own sub-step.</summary>
@@ -302,18 +309,19 @@ internal sealed class ScopePropertyShapeCheckTests
         await Assert.That(failure.Message).Contains(TenantNote, StringComparison.Ordinal);
     }
 
-    /// <summary>T08: a pair scope that is not materialized is never read for the diagnosis (the matching may have used
-    /// it up), so it is not taken as lacking the key: no line and no note, and <c>HasNotLogged</c> passes as before.</summary>
+    /// <summary>T08: a pair scope that can be read only once is never read for the diagnosis (the matching may have used
+    /// it up); the line and the note state only that the key is in the unread shape, true whatever the pair scope held,
+    /// and <c>HasNotLogged</c> passes as before.</summary>
     [Test]
-    public async Task OneShotPairScope_WithUnreadShape_NoClaim(CancellationToken cancellationToken)
+    public async Task OneShotPairScope_NeverRead_UnreadShapeStillNoted(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         await Assert.That(OneShotAndStrings()).HasNotLogged().WithScopeProperty("Tenant", "acme");
         var failure = await CatchAsync(async () => await Assert.That(OneShotAndStrings()).HasLogged().WithScopeProperty("Tenant", "acme"));
 
-        await Assert.That(failure!.Message).Contains("but 0 record(s) matched" + Environment.NewLine + Environment.NewLine, StringComparison.Ordinal);
-        await Assert.That(failure.Message).DoesNotContain("carried only in", StringComparison.Ordinal);
+        await Assert.That(failure!.Message).Contains("but 0 record(s) matched" + Environment.NewLine + TenantLine, StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains(TenantNote, StringComparison.Ordinal);
     }
 
     /// <summary>T09: a long key is capped in the line, as in the note.</summary>
@@ -328,7 +336,7 @@ internal sealed class ScopePropertyShapeCheckTests
         var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty(key));
 
         await Assert.That(failure!.Message).Contains("WithScopeProperty key \"" + shown + "\": 1 captured record(s)", StringComparison.Ordinal);
-        await Assert.That(failure.Message).Contains("scope key \"" + shown + "\" is carried only in", StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains("scope key \"" + shown + "\" is carried in", StringComparison.Ordinal);
     }
 
     /// <summary>T11: a passing assertion does no diagnosis: an unread scope shape is not read at all; a failing one reads
@@ -349,8 +357,183 @@ internal sealed class ScopePropertyShapeCheckTests
         var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("Tenant"));
 
         await Assert.That(readsWhilePassing).IsEqualTo(0);
-        await Assert.That(scope.Reads).IsGreaterThan(0);
-        await Assert.That(failure!.Message).Contains("carry it only in a scope of type CountingStringPairs", StringComparison.Ordinal);
+        await Assert.That(failure!.Message).Contains("0 record(s) matched", StringComparison.Ordinal);
+
+        // A failure reads it once, for its scope line; the diagnosis never reads a collection type of the test's own.
+        await Assert.That(scope.Reads).IsEqualTo(1);
+        await Assert.That(failure.Message).DoesNotContain("carry it in", StringComparison.Ordinal);
+    }
+
+    /// <summary>A pair scope of the test's own whose enumerator throws
+    /// <see cref="NotSupportedException"/>, on a record the failure does not list, leaves the count failure of
+    /// <c>HasLogged</c> as it is: the diagnosis does not read such a scope.</summary>
+    [Test]
+    public async Task HasLogged_ScopeWhoseEnumeratorThrows_KeepsTheCountFailure(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var collector = ThrowingScopeFirst();
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().AtLevel(LogLevel.Error).WithScopeProperty("Tenant").Once());
+
+        await Assert.That(failure!.Message).Contains("but 0 record(s) matched" + Environment.NewLine + Environment.NewLine, StringComparison.Ordinal);
+    }
+
+    /// <summary>The same scope leaves the failure of a canceled <c>WillLog</c> wait as it is.</summary>
+    [Test]
+    public async Task WillLog_Canceled_ScopeWhoseEnumeratorThrows_KeepsTheFailure(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var collector = ThrowingScopeFirst();
+        using CancellationTokenSource canceled = new();
+        await canceled.CancelAsync();
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).WillLog(TimeSpan.FromSeconds(30), canceled.Token)
+            .AtLevel(LogLevel.Error).WithScopeProperty("Tenant"));
+
+        await Assert.That(failure!.Message).Contains("but the wait was canceled with 0 record(s) matched", StringComparison.Ordinal);
+    }
+
+    /// <summary>The same scope leaves the step failure of <c>HasLoggedSequence</c> as it is.</summary>
+    [Test]
+    public async Task HasLoggedSequence_ScopeWhoseEnumeratorThrows_KeepsTheStepFailure(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var collector = ThrowingScopeFirst();
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLoggedSequence().AtLevel(LogLevel.Error).WithScopeProperty("Tenant"));
+
+        await Assert.That(failure!.Message).Contains("but Step 1 did not match", StringComparison.Ordinal);
+    }
+
+    /// <summary>T24: a record that carries the key as a pair too fails for another reason (its level); the line and the
+    /// note say where the key is and that a record may carry it as a pair as well, and the exporters are described as a
+    /// fact, not as the reason of the failure.</summary>
+    [Test]
+    public async Task HasLogged_KeyAlsoCarriedAsAPair_LineAndNoteImplyNoCause(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+        using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+            DirectLog.Write(logger, "m");
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().AtLevel(LogLevel.Error).WithScopeProperty("Tenant", "acme"));
+
+        await Assert.That(failure!.Message).Contains("but 0 record(s) matched" + Environment.NewLine + TenantLine, StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains(TenantNote, StringComparison.Ordinal);
+        await Assert.That(failure.Message).DoesNotContain("would pass in a test", StringComparison.Ordinal);
+    }
+
+    /// <summary>A <c>FrozenDictionary</c> scope is named by its public type, not by the type behind it at run time, in
+    /// the line and in the note.</summary>
+    [Test]
+    public async Task HasLogged_FrozenDictionaryScope_NamedByItsPublicType(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        var frozen = new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" }.ToFrozenDictionary(StringComparer.Ordinal);
+        using (logger.BeginScope(frozen))
+            DirectLog.Write(logger, "m");
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("Tenant"));
+
+        await Assert.That(failure!.Message).Contains(
+            "1 captured record(s) carry it in a scope of type FrozenDictionary<string, string>, which WithScopeProperty does not read;", StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains(
+            "scope key \"Tenant\" is carried in FrozenDictionary<string, string>, which WithScopeProperty does not read;", StringComparison.Ordinal);
+    }
+
+    /// <summary>T21/T21b: an unread shape whose key's <c>ToString()</c> throws, in a <c>Dictionary</c> or a
+    /// <c>Hashtable</c> on a record the failure does not list, leaves the failure of v0.18.0 as it is: the diagnosis
+    /// compares string keys only and never formats a key.</summary>
+    [Test]
+    public async Task HasLogged_UnreadShapeWithThrowingKeyText_KeepsTheFailure(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var inDictionary = FirstThenPlain(new Dictionary<BadKey, string> { [new BadKey()] = "x" });
+        var inHashtable = FirstThenPlain(new Hashtable { [new BadKey()] = "x" });
+
+        var dictionaryFailure = await CatchAsync(async () => await Assert.That(inDictionary).HasLogged().WithScopeProperty("Tenant"));
+        var hashtableFailure = await CatchAsync(async () => await Assert.That(inHashtable).HasLogged().WithScopeProperty("Tenant"));
+
+        await Assert.That(dictionaryFailure!.Message).Contains("but 0 record(s) matched" + Environment.NewLine + Environment.NewLine, StringComparison.Ordinal);
+        await Assert.That(hashtableFailure!.Message).Contains("but 0 record(s) matched" + Environment.NewLine + Environment.NewLine, StringComparison.Ordinal);
+    }
+
+    /// <summary>T22: the scope that <c>ActivityTrackingOptions</c> of a logger factory adds to every record (a pair scope
+    /// the diagnosis does not read) does not hide the note or the line.</summary>
+    [Test]
+    public async Task ActivityTrackingScope_KeepsTheNoteAndTheLine(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        using (var factory = LoggerFactory.Create(builder =>
+        {
+            builder.Configure(options => options.ActivityTrackingOptions = ActivityTrackingOptions.SpanId | ActivityTrackingOptions.TraceId);
+            builder.AddProvider(new FakeLoggerProvider(collector));
+        }))
+        {
+            var logger = factory.CreateLogger("Category");
+            using var activity = new Activity("request");
+            _ = activity.Start();
+            using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+                DirectLog.Write(logger, "m");
+        }
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("Tenant"));
+
+        await Assert.That(failure!.Message).Contains("SpanId=", StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains(TenantLine, StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains(TenantNote, StringComparison.Ordinal);
+    }
+
+    /// <summary>A pair scope of another library (as ASP.NET Core's request scope is), never read by the diagnosis, does
+    /// not hide the note or the line either.</summary>
+    [Test]
+    public async Task HostLikePairScope_KeepsTheNoteAndTheLine(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(new RequestScope()))
+        using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+            DirectLog.Write(logger, "m");
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("Tenant"));
+
+        await Assert.That(failure!.Message).Contains(TenantLine, StringComparison.Ordinal);
+        await Assert.That(failure.Message).Contains(TenantNote, StringComparison.Ordinal);
+    }
+
+    /// <summary>Logs a record inside <paramref name="scope"/>, then 60 records without scopes, so the failure does not
+    /// list the first.</summary>
+    /// <param name="scope">The scope of the first record.</param>
+    /// <returns>The collector.</returns>
+    private static FakeLogCollector FirstThenPlain(object scope)
+    {
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(scope))
+            DirectLog.Write(logger, "first");
+        for (var i = 0; i < 60; i++)
+            DirectLog.Write(logger, "m");
+        return collector;
+    }
+
+    /// <summary>Logs a record inside a pair scope whose enumerator throws <see cref="NotSupportedException"/>, then 50
+    /// records without scopes, so the failure lists only those 50 (its scope line never reads the first).</summary>
+    /// <returns>The collector.</returns>
+    private static FakeLogCollector ThrowingScopeFirst()
+    {
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(new ThrowingPairs()))
+            DirectLog.Write(logger, "first");
+        for (var i = 0; i < 50; i++)
+            DirectLog.Write(logger, "m");
+        return collector;
     }
 
     /// <summary>A pair scope that can be read only once, holding the key: the outcomes of v0.18.0 (the matching reads
@@ -384,7 +567,7 @@ internal sealed class ScopePropertyShapeCheckTests
         var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("Tenant"));
 
         await Assert.That(failure!.Message).Contains(
-            "WithScopeProperty key \"Tenant\": 3 captured record(s) carry it only in scopes of types WithScopeProperty does not read (2 in Dictionary<string, string>, 1 in Hashtable).",
+            "WithScopeProperty key \"Tenant\": 3 captured record(s) carry it in scopes of types WithScopeProperty does not read (2 in Dictionary<string, string>, 1 in Hashtable); a record may also carry it as a pair.",
             StringComparison.Ordinal);
     }
 
@@ -405,11 +588,11 @@ internal sealed class ScopePropertyShapeCheckTests
         var missing = await Assert.That(() => collector.LatestRecord.GetScopeValue<object>("Tenant")).Throws<KeyNotFoundException>();
 
         await Assert.That(failure!.Message).Contains(
-            "2 captured record(s) carry it only in scopes of types WithScopeProperty does not read (1 in Dictionary<string, string>, 1 in Dictionary<string, int>).",
+            "2 captured record(s) carry it in scopes of types WithScopeProperty does not read (1 in Dictionary<string, string>, 1 in Dictionary<string, int>); a record may also carry it as a pair.",
             StringComparison.Ordinal);
         await Assert.That(failure.Message).Contains(TenantNote, StringComparison.Ordinal);
         await Assert.That(failure.Message).Contains(
-            "scope key \"Tenant\" is carried only in Dictionary<string, int>, which WithScopeProperty does not read. Use Dictionary<string, object?>",
+            "scope key \"Tenant\" is carried in Dictionary<string, int>, which WithScopeProperty does not read; it may also be carried as a pair. Use Dictionary<string, object?>",
             StringComparison.Ordinal);
         await Assert.That(missing!.Message).Contains("a scope of type Dictionary<string, int> carries it", StringComparison.Ordinal);
     }
@@ -431,15 +614,15 @@ internal sealed class ScopePropertyShapeCheckTests
         var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("Tenant"));
 
         await Assert.That(failure!.Message).Contains(
-            "WithScopeProperty key \"Tenant\": 2 captured record(s) carry it only in scopes of types WithScopeProperty does not read (1 in Hashtable and Dictionary<string, string>, 1 in Dictionary<string, string>).",
+            "WithScopeProperty key \"Tenant\": 2 captured record(s) carry it in scopes of types WithScopeProperty does not read (1 in Hashtable and Dictionary<string, string>, 1 in Dictionary<string, string>); a record may also carry it as a pair.",
             StringComparison.Ordinal);
         await Assert.That(failure.Message).Contains(
-            "scope key \"Tenant\" is carried only in scopes of type Hashtable and Dictionary<string, string>, which WithScopeProperty does not read. " + Suggest,
+            "scope key \"Tenant\" is carried in scopes of type Hashtable and Dictionary<string, string>, which WithScopeProperty does not read; it may also be carried as a pair. " + Suggest,
             StringComparison.Ordinal);
         await Assert.That(failure.Message).Contains(TenantNote, StringComparison.Ordinal);
     }
 
-    /// <summary>When every scope key of the chain is only in an unread shape, the first key's line counts the record.</summary>
+    /// <summary>When several scope keys of the chain are in an unread shape, the line is the first key's.</summary>
     [Test]
     public async Task HasLogged_EveryScopeKeyInAnUnreadShape_LineForTheFirst(CancellationToken cancellationToken)
     {
@@ -452,7 +635,7 @@ internal sealed class ScopePropertyShapeCheckTests
         var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("A").WithScopeProperty("B", "2"));
 
         await Assert.That(failure!.Message).Contains(
-            "WithScopeProperty key \"A\": 1 captured record(s) that also carry the other WithScopeProperty keys asked for carry it only in",
+            "WithScopeProperty key \"A\": 1 captured record(s) carry it in",
             StringComparison.Ordinal);
     }
 
@@ -514,10 +697,10 @@ internal sealed class ScopePropertyShapeCheckTests
             .StartsWith("WithScopeProperty found no matching pair with the key \"Tenant\" in the first 1,000,000 pairs", StringComparison.Ordinal);
     }
 
-    /// <summary>On a record the rest of the chain rejects, an endless pair scope is not read for the diagnosis and is not
-    /// taken as lacking the key: no line and no note, on <c>HasLogged</c> and a canceled <c>WillLog</c>.</summary>
+    /// <summary>On a record the rest of the chain rejects, an endless pair scope is never read for the diagnosis, so it
+    /// never hangs; the record's unread shape is noted, on <c>HasLogged</c> and a canceled <c>WillLog</c>.</summary>
     [Test]
-    public async Task EndlessPairScopeOnARejectedRecord_FailsWithoutAClaim(CancellationToken cancellationToken)
+    public async Task EndlessPairScopeOnARejectedRecord_NeverRead_UnreadShapeNoted(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var collector = EndlessAndStringsScoped();
@@ -531,7 +714,7 @@ internal sealed class ScopePropertyShapeCheckTests
         await Assert.That(logged!.Message).Contains("0 record(s) matched", StringComparison.Ordinal);
         await Assert.That(waited!.Message).Contains("the wait was canceled with 0 record(s) matched", StringComparison.Ordinal);
         foreach (var message in new[] { logged.Message, waited.Message })
-            await Assert.That(message).DoesNotContain("carried only in", StringComparison.Ordinal);
+            await Assert.That(message).Contains(TenantNote, StringComparison.Ordinal);
     }
 
     /// <summary>An endless pair scope on a record before the failed step: the sequence fails with its own step failure.</summary>
@@ -661,6 +844,49 @@ internal sealed class ScopePropertyShapeCheckTests
             while (_left.TryDequeue(out var pair))
                 yield return pair;
         }
+
+        /// <inheritdoc/>
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>A key whose text cannot be written: its <c>ToString()</c> throws.</summary>
+    private sealed class BadKey
+    {
+        /// <inheritdoc/>
+        public override string ToString() => Unwritable();
+
+        /// <summary>Throws, as a key whose text cannot be written does.</summary>
+        /// <returns>Never returns.</returns>
+        private static string Unwritable() => throw new NotSupportedException("bad key");
+    }
+
+    /// <summary>A pair scope of another library's own type, like ASP.NET Core's request scope.</summary>
+    private sealed class RequestScope : IReadOnlyList<KeyValuePair<string, object?>>
+    {
+        /// <inheritdoc/>
+        public int Count => 1;
+
+        /// <inheritdoc/>
+        public KeyValuePair<string, object?> this[int index] => new("RequestId", "r1");
+
+        /// <inheritdoc/>
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator()
+        {
+            yield return this[0];
+        }
+
+        /// <inheritdoc/>
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>A materialized pair scope whose enumerator throws <see cref="NotSupportedException"/>.</summary>
+    private sealed class ThrowingPairs : IReadOnlyCollection<KeyValuePair<string, object?>>
+    {
+        /// <inheritdoc/>
+        public int Count => 1;
+
+        /// <inheritdoc/>
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() => throw new NotSupportedException("no enumeration");
 
         /// <inheritdoc/>
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

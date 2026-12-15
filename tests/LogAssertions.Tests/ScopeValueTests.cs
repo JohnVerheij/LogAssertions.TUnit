@@ -106,7 +106,7 @@ internal sealed class ScopeValueTests
             .Throws<KeyNotFoundException>();
 
         await Assert.That(strings!.Message).Contains("a scope of type Dictionary<string, string> carries it", StringComparison.Ordinal);
-        await Assert.That(strings.Message).Contains(ScopePropertyShape.WhyNotCounted, StringComparison.Ordinal);
+        await Assert.That(strings.Message).Contains(ScopePropertyShape.ExportedShape, StringComparison.Ordinal);
         await Assert.That(empty!.Message).IsEqualTo("No scope of the record carries the key \"Typo\": its scopes of KeyValuePair<string, object?> pairs are empty.");
     }
 

@@ -1,5 +1,9 @@
 using System;
+using System.Collections;
+using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using Microsoft.Extensions.Logging.Testing;
@@ -8,26 +12,43 @@ namespace LogAssertions;
 
 /// <summary>
 /// Explains when a scope carries a key in a shape <see cref="LogFilter.WithScopeProperty(string)"/> and
-/// <see cref="FakeLogRecordScopeExtensions.GetScopeValue{T}"/> do not read. Only facts about the scopes: no filter runs,
-/// a pair scope that is not materialized is never read (it can be endless, or readable only once, perhaps already by the
-/// matching), and a scope whose reading throws <see cref="InvalidOperationException"/>, as the scope line of a failure
-/// reads it, leads to no claim.
+/// <see cref="FakeLogRecordScopeExtensions.GetScopeValue{T}"/> do not read. It states facts about those scopes alone and
+/// never throws: it never reads a pair scope (one <c>WithScopeProperty</c> reads, which can be of any type, endless, or
+/// readable only once), it reads only unread shapes of the types <see cref="ListedType"/> lists, it compares
+/// only keys that are texts, ordinally (no key is formatted or compared by its own code), and a shape whose reading
+/// throws <see cref="InvalidOperationException"/> (changed while it is read, or a default <c>ImmutableArray&lt;T&gt;</c>),
+/// as the scope line of a failure guards it, is taken as not carrying the key.
 /// </summary>
 internal static class ScopePropertyShape
 {
-    /// <summary>Why scopes that are not <c>IEnumerable&lt;KeyValuePair&lt;string, object?&gt;&gt;</c> do not count.</summary>
-    internal const string WhyNotCounted =
-        "OpenTelemetry and the JSON console formatter export a scope as structured properties only when it is an IEnumerable<KeyValuePair<string, object?>>; any other scope is written as one text value, so a match on another shape would pass in a test while production loses the property.";
+    /// <summary>What the exporters do with a scope, a fact (not the reason of a failure).</summary>
+    internal const string ExportedShape =
+        "OpenTelemetry and the JSON console formatter export a scope as properties only when it is an IEnumerable<KeyValuePair<string, object?>>; they write any other scope as one text value.";
 
     /// <summary>What to log instead.</summary>
     internal const string SuggestMaterializedObjectPairs =
         "Use Dictionary<string, object?> (or a list of KeyValuePair<string, object?> pairs) for the scope.";
 
-    /// <summary>Returns the type names of the scopes that carry <paramref name="key"/> as a key/value shape this stack
-    /// does not match but <see cref="ValueShapes.PairSequence"/> can read, each once, in scope order; or
-    /// <see langword="null"/> when none does. Every entry is searched, not only those a failure shows. Each name is
-    /// written as C# writes it, with its type arguments (<c>Dictionary&lt;string, string&gt;</c>), so two generic
-    /// dictionaries of different types are told apart.</summary>
+    /// <summary>The generic collections of the base class library, each a public type, whose reading runs library code
+    /// alone: walking their storage calls no method of a key or a value. A frozen dictionary is read through its public
+    /// base, <see cref="FrozenDictionary{TKey, TValue}"/>.</summary>
+    private static readonly FrozenSet<Type> LibraryCollections = new[]
+    {
+        typeof(List<>),
+        typeof(Dictionary<,>),
+        typeof(SortedDictionary<,>),
+        typeof(SortedList<,>),
+        typeof(ConcurrentDictionary<,>),
+        typeof(ImmutableArray<>),
+        typeof(ImmutableList<>),
+        typeof(ImmutableDictionary<,>),
+        typeof(ImmutableSortedDictionary<,>),
+    }.ToFrozenSet();
+
+    /// <summary>Returns the type names of the scopes that carry <paramref name="key"/> in a key/value shape
+    /// <c>WithScopeProperty</c> does not read, each once, in scope order; or <see langword="null"/> when none does. Every
+    /// entry is searched, not only those a failure shows. Each name is written as C# writes it, with its type arguments
+    /// (<c>Dictionary&lt;string, string&gt;</c>), so two generic dictionaries of different types are told apart.</summary>
     /// <param name="record">The record.</param>
     /// <param name="key">The key.</param>
     /// <returns>The scope type names, or <see langword="null"/>.</returns>
@@ -47,60 +68,16 @@ internal static class ScopePropertyShape
         return names;
     }
 
-    /// <summary>Returns the type name of <paramref name="scope"/> when it is a key/value shape this stack does not match
-    /// but <see cref="ValueShapes.PairSequence"/> can read, and it carries <paramref name="key"/>; otherwise
-    /// <see langword="null"/>.</summary>
-    /// <param name="scope">The scope.</param>
-    /// <param name="key">The key.</param>
-    /// <returns>The scope type name, or <see langword="null"/>.</returns>
-    private static string? UnreadShapeTypeName(object? scope, string key)
-        => scope is not (null or IEnumerable<KeyValuePair<string, object?>>)
-            && ValueShapes.PairSequence(scope, scope: true) is { } pairs
-            && Holds(pairs, key) is true
-                ? FakeLogRecordScopeExtensions.TypeName(scope.GetType())
-                : null;
-
-    /// <summary>Returns the type names of the scopes that carry <paramref name="key"/> in a shape
-    /// <c>WithScopeProperty</c> does not read, when the record's pair scopes show they lack it: each is materialized,
-    /// can be read, and has no pair with the key. Otherwise <see langword="null"/>, also when a pair scope is not
-    /// materialized or cannot be read: it is not taken as lacking the key.</summary>
-    /// <param name="record">The record.</param>
-    /// <param name="key">The key.</param>
-    /// <returns>The scope type names, or <see langword="null"/>.</returns>
-    internal static IReadOnlyList<string>? UnreadShapeOnly(FakeLogRecord record, string key)
-    {
-        foreach (var scope in record.Scopes)
-        {
-            if (scope is IEnumerable<KeyValuePair<string, object?>> pairs
-                && (!ValueShapes.HasElements(scope) || Holds(pairs, key) is not false))
-            {
-                return null;
-            }
-        }
-
-        return WrongShapeScopeTypeNames(record, key);
-    }
-
-    /// <summary>Returns the type names of <see cref="UnreadShapeOnly(FakeLogRecord, string)"/> when, in addition, the
-    /// record carries each of <paramref name="otherKeys"/> in some scope (as a pair or in an unread shape); otherwise
-    /// <see langword="null"/>. Keys only: no value is compared.</summary>
-    /// <param name="record">The record.</param>
-    /// <param name="key">The key.</param>
-    /// <param name="otherKeys">The other scope keys the record must carry.</param>
-    /// <returns>The scope type names, or <see langword="null"/>.</returns>
-    internal static IReadOnlyList<string>? UnreadShapeOnlyAlongside(FakeLogRecord record, string key, IReadOnlyList<string> otherKeys)
-        => UnreadShapeOnly(record, key) is { } types && otherKeys.All(other => CarriesKey(record, other)) ? types : null;
-
-    /// <summary>Returns a note for <paramref name="record"/> when it carries <paramref name="key"/> only in scope shapes
-    /// that <c>WithScopeProperty</c> does not read, naming each, or <see langword="null"/>.</summary>
+    /// <summary>Returns a note for <paramref name="record"/> when it carries <paramref name="key"/> in scope shapes that
+    /// <c>WithScopeProperty</c> does not read, naming each, or <see langword="null"/>.</summary>
     /// <param name="record">The record.</param>
     /// <param name="key">The key.</param>
     /// <returns>The note line, or <see langword="null"/>.</returns>
-    internal static string? NoteWhenWrongShapeOnly(FakeLogRecord record, string key)
-        => UnreadShapeOnly(record, key) is { } types ? NoteLine(key, types) : null;
+    internal static string? UnreadShapeNote(FakeLogRecord record, string key)
+        => WrongShapeScopeTypeNames(record, key) is { } types ? NoteLine(key, types) : null;
 
-    /// <summary>Returns the message for <see cref="FakeLogRecordScopeExtensions.GetScopeValue{T}"/> when no readable pair
-    /// scope carries <paramref name="key"/> but scopes of other shapes do.</summary>
+    /// <summary>Returns the message for <see cref="FakeLogRecordScopeExtensions.GetScopeValue{T}"/> when no pair scope
+    /// carries <paramref name="key"/> but scopes of other shapes do.</summary>
     /// <param name="key">The key, already capped for display inside quotes in the caller when needed.</param>
     /// <param name="types">The type names of those scopes; at least one.</param>
     /// <returns>The message.</returns>
@@ -108,7 +85,7 @@ internal static class ScopePropertyShape
         => LogAssertionRendering.SingleLine(
             "No scope of the record carries the key \"" + key + "\" as a KeyValuePair<string, object?> pair: " + OfType(types)
             + (types.Count is 1 ? " carries it" : " carry it") + ", which GetScopeValue and WithScopeProperty do not read. "
-            + WhyNotCounted + " " + SuggestMaterializedObjectPairs);
+            + ExportedShape + " " + SuggestMaterializedObjectPairs);
 
     /// <summary>Returns the type names joined as a sentence lists them: <c>A</c>, <c>A and B</c>, <c>A, B and C</c>.</summary>
     /// <param name="types">The type names; at least one.</param>
@@ -116,42 +93,102 @@ internal static class ScopePropertyShape
     internal static string Names(IReadOnlyList<string> types)
         => types.Count is 1 ? types[0] : string.Join(", ", types.Take(types.Count - 1)) + " and " + types[^1];
 
-    /// <summary>Returns the line a failure adds when captured records carry <paramref name="key"/> only in scope shapes
+    /// <summary>Returns the line a failure adds when captured records carry <paramref name="key"/> in scope shapes
     /// <c>WithScopeProperty</c> does not read: how many, per scope type; a record that carries it in more than one such
-    /// scope counts once, under all their types together, so the counts add up to the total.</summary>
+    /// scope counts once, under all their types together, so the counts add up to the total. It states where the key is,
+    /// not why the assertion failed: a record may carry the key as a pair too.</summary>
     /// <param name="key">The scope-property key.</param>
     /// <param name="shapes">Each set of unread scope type names with how many records carry the key in exactly those, in
     /// the order the sets first appear among the records; at least one.</param>
-    /// <param name="otherKeys">Whether only records that carry the chain's other scope keys were counted.</param>
     /// <returns>The line.</returns>
-    internal static string UnreadShapeLine(string key, IReadOnlyList<KeyValuePair<IReadOnlyList<string>, int>> shapes, bool otherKeys)
+    internal static string UnreadShapeLine(string key, IReadOnlyList<KeyValuePair<IReadOnlyList<string>, int>> shapes)
     {
         var total = shapes.Sum(static shape => shape.Value).ToString(CultureInfo.InvariantCulture);
         var where = shapes.Count is 1
-            ? OfType(shapes[0].Key) + ", which WithScopeProperty does not read."
+            ? OfType(shapes[0].Key) + ", which WithScopeProperty does not read;"
             : "scopes of types WithScopeProperty does not read ("
-                + string.Join(", ", shapes.Select(static shape => shape.Value.ToString(CultureInfo.InvariantCulture) + " in " + Names(shape.Key))) + ").";
-        var counted = otherKeys ? " captured record(s) that also carry the other WithScopeProperty keys asked for" : " captured record(s)";
-        var text = "WithScopeProperty key \"" + LogAssertionRendering.Cap(key) + "\": " + total + counted + " carry it only in " + where
-            + " " + WhyNotCounted + " " + SuggestMaterializedObjectPairs;
+                + string.Join(", ", shapes.Select(static shape => shape.Value.ToString(CultureInfo.InvariantCulture) + " in " + Names(shape.Key))) + ");";
+        var text = "WithScopeProperty key \"" + LogAssertionRendering.Cap(key) + "\": " + total + " captured record(s) carry it in " + where
+            + " a record may also carry it as a pair. " + ExportedShape + " " + SuggestMaterializedObjectPairs;
         return LogAssertionRendering.SingleLine(text);
     }
 
-    /// <summary>Returns <see langword="true"/> when a scope of <paramref name="record"/> carries <paramref name="key"/>:
-    /// a pair scope that holds it, or a shape <c>WithScopeProperty</c> does not read. Called only for a record whose pair
-    /// scopes are all materialized and could be read.</summary>
-    /// <param name="record">The record.</param>
+    /// <summary>Returns the name of <paramref name="scope"/>'s type, its public type (see <see cref="ListedType"/>), when
+    /// it is a key/value shape <c>WithScopeProperty</c> does not read, of a listed type, and it carries
+    /// <paramref name="key"/>; otherwise <see langword="null"/>.</summary>
+    /// <param name="scope">The scope.</param>
     /// <param name="key">The key.</param>
-    /// <returns><see langword="true"/> when the record carries the key in some scope.</returns>
-    private static bool CarriesKey(FakeLogRecord record, string key)
+    /// <returns>The scope type name, or <see langword="null"/>.</returns>
+    private static string? UnreadShapeTypeName(object? scope, string key)
+        => scope is not (null or IEnumerable<KeyValuePair<string, object?>>) && ListedType(scope.GetType()) is { } listed && HoldsTextKey(scope, key)
+            ? FakeLogRecordScopeExtensions.TypeName(listed)
+            : null;
+
+    /// <summary>Returns the public type to name <paramref name="type"/> by when reading its elements runs library code
+    /// alone, or <see langword="null"/>: an array, a <see cref="Hashtable"/>, exactly a type of
+    /// <see cref="LibraryCollections"/> (<see cref="List{T}"/>, <see cref="Dictionary{TKey, TValue}"/>,
+    /// <see cref="SortedDictionary{TKey, TValue}"/>, <see cref="SortedList{TKey, TValue}"/>,
+    /// <see cref="ConcurrentDictionary{TKey, TValue}"/>, <see cref="ImmutableArray{T}"/>, <see cref="ImmutableList{T}"/>,
+    /// <see cref="ImmutableDictionary{TKey, TValue}"/>, <see cref="ImmutableSortedDictionary{TKey, TValue}"/>), or a frozen
+    /// dictionary, named by its public base <see cref="FrozenDictionary{TKey, TValue}"/> (only that library can derive
+    /// from it). Any other type, a collection of the test's own, a subclass, a wrapper such as <c>ReadOnlyDictionary</c>
+    /// (which reads the dictionary it wraps), or a type the list does not name yet, can run code of its own while it is
+    /// read; it is not read.</summary>
+    /// <param name="type">The scope's type.</param>
+    /// <returns>The public type, or <see langword="null"/>.</returns>
+    private static Type? ListedType(Type type)
     {
-        foreach (var scope in record.Scopes)
+        if (type.IsArray || type == typeof(Hashtable) || (type.IsGenericType && LibraryCollections.Contains(type.GetGenericTypeDefinition())))
+            return type;
+
+        for (var baseType = type.BaseType; baseType is not null; baseType = baseType.BaseType)
         {
-            if (scope is IEnumerable<KeyValuePair<string, object?>> pairs && Holds(pairs, key) is true)
+            if (baseType.IsGenericType && baseType.GetGenericTypeDefinition() == typeof(FrozenDictionary<,>))
+                return baseType;
+        }
+
+        return null;
+    }
+
+    /// <summary>Returns <see langword="true"/> when the key/value shape <paramref name="scope"/> holds a key that is the
+    /// text <paramref name="key"/>: a dictionary's keys are compared only when they are texts, and a collection's
+    /// <c>KeyValuePair&lt;string, string?&gt;</c> keys always are; no key is formatted, hashed or compared by its own code.
+    /// A shape whose reading throws <see cref="InvalidOperationException"/> holds no key.</summary>
+    /// <param name="scope">The scope, of a type <see cref="ListedType"/> lists.</param>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="true"/> when the shape holds the key.</returns>
+    private static bool HoldsTextKey(object scope, string key)
+    {
+        try
+        {
+            return scope switch
+            {
+                IDictionary dictionary => DictionaryHoldsTextKey(dictionary, key),
+                IEnumerable<KeyValuePair<string, string?>> pairs => pairs.Any(pair => string.Equals(pair.Key, key, StringComparison.Ordinal)),
+                _ => false,
+            };
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="dictionary"/> holds a key that is the text
+    /// <paramref name="key"/>; keys that are not texts are passed over, never formatted.</summary>
+    /// <param name="dictionary">The dictionary.</param>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="true"/> when the dictionary holds the key.</returns>
+    private static bool DictionaryHoldsTextKey(IDictionary dictionary, string key)
+    {
+        var entries = dictionary.GetEnumerator();
+        while (entries.MoveNext())
+        {
+            if (entries.Key is string text && string.Equals(text, key, StringComparison.Ordinal))
                 return true;
         }
 
-        return WrongShapeScopeTypeNames(record, key) is not null;
+        return false;
     }
 
     /// <summary>Returns <c>a scope of type A</c> for one type name, <c>scopes of type A and B</c> for more.</summary>
@@ -160,26 +197,9 @@ internal static class ScopePropertyShape
     private static string OfType(IReadOnlyList<string> types)
         => (types.Count is 1 ? "a scope of type " : "scopes of type ") + Names(types);
 
-    /// <summary>Returns whether <paramref name="pairs"/> hold a pair with <paramref name="key"/>; <see langword="null"/>
-    /// when reading them throws <see cref="InvalidOperationException"/>, as a collection changed while it is read does,
-    /// and a default <c>ImmutableArray&lt;T&gt;</c> does.</summary>
-    /// <param name="pairs">The pairs, of a materialized shape.</param>
-    /// <param name="key">The key.</param>
-    /// <returns>Whether the key is there, or <see langword="null"/> when the pairs cannot be read.</returns>
-    private static bool? Holds(IEnumerable<KeyValuePair<string, object?>> pairs, string key)
-    {
-        try
-        {
-            return pairs.Any(pair => string.Equals(pair.Key, key, StringComparison.Ordinal));
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Returns the note line under one record in a failure snapshot: <c>only in A</c> for one unread scope type,
-    /// <c>only in scopes of type A and B</c> for more.</summary>
+    /// <summary>Returns the note line under one record in a failure snapshot: <c>carried in A</c> for one unread scope
+    /// type, <c>carried in scopes of type A and B</c> for more. It states where the key is, not why the assertion failed:
+    /// the record may carry the key as a pair too.</summary>
     /// <param name="key">The key.</param>
     /// <param name="types">The unread scope type names; at least one.</param>
     /// <returns>The note.</returns>
@@ -187,7 +207,7 @@ internal static class ScopePropertyShape
     {
         var shown = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key));
         var where = types.Count is 1 ? types[0] : "scopes of type " + Names(types);
-        return "scope key \"" + shown + "\" is carried only in " + where + ", which WithScopeProperty does not read. "
+        return "scope key \"" + shown + "\" is carried in " + where + ", which WithScopeProperty does not read; it may also be carried as a pair. "
             + SuggestMaterializedObjectPairs;
     }
 }

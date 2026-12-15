@@ -231,7 +231,7 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
     }
 
     /// <summary>Returns the headline of a count that failed: how many records matched, and with too few, why the
-    /// capture floor may hide them and which captured records carry a scope key only in an unread shape.</summary>
+    /// capture floor may hide them and which captured records carry a scope key in an unread shape.</summary>
     /// <param name="collector">The collector under assertion.</param>
     /// <param name="snapshot">The collector's records.</param>
     /// <param name="matched">How many records matched.</param>

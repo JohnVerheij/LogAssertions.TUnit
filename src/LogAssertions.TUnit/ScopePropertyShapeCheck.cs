@@ -7,17 +7,17 @@ using Microsoft.Extensions.Logging.Testing;
 namespace LogAssertions.TUnit;
 
 /// <summary>
-/// The line a failure with too few matches adds after its headline when captured records carry a <c>WithScopeProperty</c>
-/// key only in a scope shape the filter does not read. Asked only once the assertion has failed, and it changes nothing
-/// about the failure. It states facts about the scopes alone: no filter of the chain runs (so no predicate of the test
-/// runs), and it says nothing about whether a record would match.
+/// The line a failure with too few matches adds when captured records carry a <c>WithScopeProperty</c> key in a scope
+/// shape the filter does not read. Asked only once the assertion has failed, and it changes nothing about the failure. It
+/// states facts about those scopes alone: no filter of the chain runs (so no predicate of the test runs), no pair scope is
+/// read, and it says nothing about whether a record would match.
 /// </summary>
 internal static class ScopePropertyShapeCheck
 {
     /// <summary>Describes the first scope-property check of <paramref name="conjunction"/> whose key captured records
-    /// carry only in unread scope shapes, counted per scope type (a record with the key in more than one such scope
-    /// counts once, under all their types together); a record is counted only when it also carries each other scope key
-    /// of the conjunction, in any shape. Returns <see langword="null"/> when no record counts, also when the conjunction
+    /// carry in scope shapes the filter does not read, counted per scope type (a record with the key in more than one
+    /// such scope counts once, under all their types together). A fact about those scopes alone: no pair scope and no
+    /// filter is read for it. Returns <see langword="null"/> when no record carries a key so, also when the conjunction
     /// has no scope-property check.</summary>
     /// <param name="conjunction">The filters of the conjunction (a chain, or one step of a sequence).</param>
     /// <param name="records">The collected records.</param>
@@ -27,19 +27,17 @@ internal static class ScopePropertyShapeCheck
         if (!ScopePropertyFilter.AnyIn(conjunction))
             return null;
 
-        List<string> keys = [.. ScopePropertyFilter.In(conjunction).Select(static check => check.Key)];
-        for (var i = 0; i < keys.Count; i++)
+        foreach (var key in ScopePropertyFilter.In(conjunction).Select(static check => check.Key))
         {
-            List<string> others = [.. keys[..i], .. keys[(i + 1)..]];
             List<KeyValuePair<IReadOnlyList<string>, int>> shapes = [];
             foreach (var record in records)
             {
-                if (ScopePropertyShape.UnreadShapeOnlyAlongside(record, keys[i], others) is { } types)
+                if (ScopePropertyShape.WrongShapeScopeTypeNames(record, key) is { } types)
                     Count(shapes, types);
             }
 
             if (shapes.Count > 0)
-                return ScopePropertyShape.UnreadShapeLine(keys[i], shapes, others.Count > 0);
+                return ScopePropertyShape.UnreadShapeLine(key, shapes);
         }
 
         return null;

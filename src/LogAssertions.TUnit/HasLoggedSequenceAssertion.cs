@@ -419,7 +419,7 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
     }
 
     /// <summary>Appends, on a line of its own, how many captured records carry a <c>WithScopeProperty</c> key of the
-    /// failed step only in a scope shape the filter does not read, when any do. Only the failed step is described (each
+    /// failed step in a scope shape the filter does not read, when any do. Only the failed step is described (each
     /// sub-step of a group is a conjunction of its own), from the scopes alone.</summary>
     /// <param name="sb">The failure message.</param>
     /// <param name="step">The step that did not match.</param>

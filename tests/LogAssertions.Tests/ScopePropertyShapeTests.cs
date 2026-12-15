@@ -1,7 +1,10 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -18,10 +21,13 @@ namespace LogAssertions.Tests;
 internal sealed class ScopePropertyShapeTests
 {
     /// <summary>Why scopes that are not pair sequences do not count.</summary>
-    private const string Why = ScopePropertyShape.WhyNotCounted;
+    private const string Why = ScopePropertyShape.ExportedShape;
 
     /// <summary>What to log instead.</summary>
     private const string Suggest = ScopePropertyShape.SuggestMaterializedObjectPairs;
+
+    /// <summary>A message-template scope of <c>Microsoft.Extensions.Logging</c>, without the key <c>Tenant</c>.</summary>
+    private static readonly Func<ILogger, int, IDisposable?> OrderScope = LoggerMessage.DefineScope<int>("Order {OrderId}");
 
     /// <summary>Logs inside <paramref name="scope"/> and returns the record.</summary>
     /// <param name="scope">The scope state.</param>
@@ -154,93 +160,143 @@ internal sealed class ScopePropertyShapeTests
             .IsEqualTo("No scope of the record carries the key \"Tenant\": no scope of it is a sequence of KeyValuePair<string, object?> pairs.");
     }
 
-    /// <summary>The note names the unread shape when it is all the record says about the key.</summary>
+    /// <summary>A key/value shape of the test's own whose enumerator throws <see cref="NotSupportedException"/> is not
+    /// read for the wrong-shape text, so <c>GetScopeValue</c> keeps its own <see cref="KeyNotFoundException"/>.</summary>
     [Test]
-    public async Task NoteWhenWrongShapeOnly_OnlyUnreadShapeCarriesKey_NamesTheShape(CancellationToken cancellationToken)
+    public async Task GetScopeValue_ScopeWhoseEnumeratorThrows_KeepsItsKeyNotFoundException(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var record = InScopes(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Other"] = 1 }, Strings("Tenant"));
+        var record = InScope(new ThrowingStringPairs());
 
-        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(record, "Tenant")).IsEqualTo(
-            "scope key \"Tenant\" is carried only in Dictionary<string, string>, which WithScopeProperty does not read. " + Suggest);
+        var missing = await Assert.That(() => record.GetScopeValue<object>("Tenant")).Throws<KeyNotFoundException>();
+
+        await Assert.That(missing!.Message)
+            .IsEqualTo("No scope of the record carries the key \"Tenant\": no scope of it is a sequence of KeyValuePair<string, object?> pairs.");
     }
 
-    /// <summary>A readable pair scope that carries the key (with another value) means no note, even when another scope
-    /// shape carries the key too.</summary>
+    /// <summary>T21: an unread shape whose key's <c>ToString()</c> throws is searched by string keys only, so
+    /// <c>GetScopeValue</c> keeps its own <see cref="KeyNotFoundException"/>, and a <c>Hashtable</c> that holds such a key
+    /// and the key asked for is still named.</summary>
     [Test]
-    public async Task NoteWhenWrongShapeOnly_PairScopeCarriesKey_ReturnsNull(CancellationToken cancellationToken)
+    public async Task GetScopeValue_UnreadShapeWithThrowingKeyText_KeepsItsKeyNotFoundException(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var record = InScopes(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Tenant"] = "other" }, Strings("Tenant"));
+        var bad = InScope(new Dictionary<BadKey, string> { [new BadKey()] = "x" });
+        var mixed = InScope(new Hashtable { [new BadKey()] = "x", ["Tenant"] = "acme" });
 
-        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(record, "Tenant")).IsNull();
+        var missing = await Assert.That(() => bad.GetScopeValue<object>("Tenant")).Throws<KeyNotFoundException>();
+        var named = await Assert.That(() => mixed.GetScopeValue<object>("Tenant")).Throws<KeyNotFoundException>();
+
+        await Assert.That(missing!.Message)
+            .IsEqualTo("No scope of the record carries the key \"Tenant\": no scope of it is a sequence of KeyValuePair<string, object?> pairs.");
+        await Assert.That(named!.Message).Contains("a scope of type Hashtable carries it", StringComparison.Ordinal);
+    }
+
+    /// <summary>The note names the unread shape that carries the key; pair scopes are never read for it, whatever they
+    /// are: a message-template scope, a list of pairs, one that holds the key too (with another value), an endless one, one
+    /// that ends, or one whose reading throws (a default <c>ImmutableArray&lt;T&gt;</c>).</summary>
+    [Test]
+    public async Task UnreadShapeNote_PairScopesNeverRead_NamesTheUnreadShape(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        const string Note = "scope key \"Tenant\" is carried in Dictionary<string, string>, which WithScopeProperty does not read; it may also be carried as a pair. " + Suggest;
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (OrderScope(logger, 7))
+        using (logger.BeginScope(new List<KeyValuePair<string, object?>> { new("CycleId", 1) }))
+        using (logger.BeginScope(Strings("Tenant")))
+            logger.Log(LogLevel.Information, new EventId(1), "m", null, static (state, _) => state);
+        FakeLogRecord[] records =
+        [
+            collector.LatestRecord,
+            InScopes(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Tenant"] = "other" }, Strings("Tenant")),
+            InScopes(Endless(), Strings("Tenant")),
+            InScopes(Lazy(3), Strings("Tenant")),
+            InScopes(default(ImmutableArray<KeyValuePair<string, object?>>), Strings("Tenant")),
+        ];
+
+        foreach (var record in records)
+            await Assert.That(ScopePropertyShape.UnreadShapeNote(record, "Tenant")).IsEqualTo(Note);
     }
 
     /// <summary>When no scope carries the key at all there is no note.</summary>
     [Test]
-    public async Task NoteWhenWrongShapeOnly_NoScopeCarriesKey_ReturnsNull(CancellationToken cancellationToken)
+    public async Task UnreadShapeNote_NoScopeCarriesKey_ReturnsNull(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var record = InScope(Strings("CycleId"));
 
-        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(record, "Tenant")).IsNull();
+        await Assert.That(ScopePropertyShape.UnreadShapeNote(record, "Tenant")).IsNull();
     }
 
-    /// <summary>A pair scope that is not materialized is never read for a note (it can be endless, or readable only
-    /// once), so it is not taken as lacking the key: no note, whether it ends or not.</summary>
+    /// <summary>The listed collections of the base class library are read as unread shapes and named by their public
+    /// types: sorted, concurrent, immutable and frozen dictionaries, a sorted list, and an immutable list of pairs; a
+    /// frozen dictionary is named by its public base, not by the type behind it at run time, also by
+    /// <c>GetScopeValue</c>.</summary>
     [Test]
-    public async Task NoteWhenWrongShapeOnly_PairScopeNotMaterialized_ReturnsNull(CancellationToken cancellationToken)
+    public async Task UnreadShapeNote_LibraryCollections_NamedByTheirPublicTypes(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var endless = InScopes(Endless(), Strings("Tenant"));
-        var ending = InScopes(Lazy(3), Strings("Tenant"));
+        Dictionary<string, string> source = Strings("Tenant");
+        KeyValuePair<object, string>[] cases =
+        [
+            new(new SortedDictionary<string, string>(source, StringComparer.Ordinal), "SortedDictionary<string, string>"),
+            new(new SortedList<string, string>(source, StringComparer.Ordinal), "SortedList<string, string>"),
+            new(new ConcurrentDictionary<string, string>(source, StringComparer.Ordinal), "ConcurrentDictionary<string, string>"),
+            new(source.ToImmutableDictionary(StringComparer.Ordinal), "ImmutableDictionary<string, string>"),
+            new(source.ToImmutableSortedDictionary(StringComparer.Ordinal), "ImmutableSortedDictionary<string, string>"),
+            new(source.ToFrozenDictionary(StringComparer.Ordinal), "FrozenDictionary<string, string>"),
+            new(ImmutableList.Create(new KeyValuePair<string, string>("Tenant", "acme")), "ImmutableList<KeyValuePair<string, string>>"),
+        ];
+        var frozen = InScope(cases[5].Key);
 
-        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(endless, "Tenant")).IsNull();
-        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(ending, "Tenant")).IsNull();
+        var missing = await Assert.That(() => frozen.GetScopeValue<object>("Tenant")).Throws<KeyNotFoundException>();
+
+        foreach (var (scope, name) in cases)
+            await Assert.That(ScopePropertyShape.UnreadShapeNote(InScope(scope), "Tenant")).IsEqualTo(NoteIn(name));
+        await Assert.That(missing!.Message).Contains("a scope of type FrozenDictionary<string, string> carries it", StringComparison.Ordinal);
     }
 
-    /// <summary>T03: a pair scope whose reading throws, as a default <c>ImmutableArray&lt;T&gt;</c> does, leads to no
-    /// note and no exception.</summary>
+    /// <summary>A type whose reading can run code other than the library's, or that is not on the list, is not read, so
+    /// it is not named: a <c>ReadOnlyDictionary</c> (which reads the dictionary it wraps), and an immutable collection
+    /// of pairs that is not listed (an <c>ImmutableSortedSet</c>); and a collection of a listed type that is not a
+    /// key/value shape carries no key.</summary>
     [Test]
-    public async Task NoteWhenWrongShapeOnly_UnreadablePairScope_ReturnsNull(CancellationToken cancellationToken)
+    public async Task UnreadShapeNote_TypesNotRead_ReturnNull(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var record = InScopes(default(ImmutableArray<KeyValuePair<string, object?>>), Strings("Tenant"));
+        var byKey = Comparer<KeyValuePair<string, string>>.Create(static (left, right) => string.CompareOrdinal(left.Key, right.Key));
+        var wrapped = InScope(new ReadOnlyDictionary<string, string>(Strings("Tenant")));
+        var unlisted = InScope(ImmutableSortedSet.Create(byKey, new KeyValuePair<string, string>("Tenant", "acme")));
+        var numbers = InScope(new List<int> { 1, 2 });
 
-        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(record, "Tenant")).IsNull();
+        await Assert.That(ScopePropertyShape.UnreadShapeNote(wrapped, "Tenant")).IsNull();
+        await Assert.That(ScopePropertyShape.UnreadShapeNote(unlisted, "Tenant")).IsNull();
+        await Assert.That(ScopePropertyShape.UnreadShapeNote(numbers, "Tenant")).IsNull();
     }
 
-    /// <summary>With other keys, a record counts only when it carries each of them in some scope: as a pair or in an
-    /// unread shape. Keys only, no values.</summary>
-    [Test]
-    public async Task UnreadShapeOnly_WithOtherKeys_CountsOnlyRecordsCarryingThem(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var pairOther = InScopes(new Dictionary<string, object?>(StringComparer.Ordinal) { ["B"] = 42 }, Strings("A"));
-        var unreadOther = InScope(Strings("A", "B"));
-
-        await Assert.That(ScopePropertyShape.UnreadShapeOnlyAlongside(pairOther, "A", ["B"])!.Single()).IsEqualTo("Dictionary<string, string>");
-        await Assert.That(ScopePropertyShape.UnreadShapeOnlyAlongside(unreadOther, "A", ["B"])!.Single()).IsEqualTo("Dictionary<string, string>");
-        await Assert.That(ScopePropertyShape.UnreadShapeOnlyAlongside(pairOther, "A", ["C"])).IsNull();
-        await Assert.That(ScopePropertyShape.UnreadShapeOnlyAlongside(pairOther, "B", ["A"])).IsNull();
-    }
+    /// <summary>Returns the note for <c>Tenant</c> carried in a scope of type <paramref name="type"/>.</summary>
+    /// <param name="type">The scope type name.</param>
+    /// <returns>The note.</returns>
+    private static string NoteIn(string type)
+        => "scope key \"Tenant\" is carried in " + type + ", which WithScopeProperty does not read; it may also be carried as a pair. " + Suggest;
 
     /// <summary>The line names one unread type with the record count, gives each type its own count when the records use
-    /// several, says when only records carrying the other keys were counted, and caps a long key.</summary>
+    /// several, and caps a long key.</summary>
     [Test]
     public async Task UnreadShapeLine_CountsEachType_AndCapsTheKey(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         const string Tail = " " + Why + " " + Suggest;
 
-        var one = ScopePropertyShape.UnreadShapeLine("Tenant", [new(["Dictionary<string, string>"], 2)], otherKeys: false);
-        var several = ScopePropertyShape.UnreadShapeLine("Tenant", [new(["Dictionary<string, string>"], 2), new(["Hashtable"], 1)], otherKeys: true);
-        var capped = ScopePropertyShape.UnreadShapeLine(new string('k', 2_001), [new(["Hashtable"], 1)], otherKeys: false);
+        var one = ScopePropertyShape.UnreadShapeLine("Tenant", [new(["Dictionary<string, string>"], 2)]);
+        var several = ScopePropertyShape.UnreadShapeLine("Tenant", [new(["Dictionary<string, string>"], 2), new(["Hashtable"], 1)]);
+        var capped = ScopePropertyShape.UnreadShapeLine(new string('k', 2_001), [new(["Hashtable"], 1)]);
 
         await Assert.That(one).IsEqualTo(
-            "WithScopeProperty key \"Tenant\": 2 captured record(s) carry it only in a scope of type Dictionary<string, string>, which WithScopeProperty does not read." + Tail);
+            "WithScopeProperty key \"Tenant\": 2 captured record(s) carry it in a scope of type Dictionary<string, string>, which WithScopeProperty does not read; a record may also carry it as a pair." + Tail);
         await Assert.That(several).IsEqualTo(
-            "WithScopeProperty key \"Tenant\": 3 captured record(s) that also carry the other WithScopeProperty keys asked for carry it only in scopes of types WithScopeProperty does not read (2 in Dictionary<string, string>, 1 in Hashtable)." + Tail);
+            "WithScopeProperty key \"Tenant\": 3 captured record(s) carry it in scopes of types WithScopeProperty does not read (2 in Dictionary<string, string>, 1 in Hashtable); a record may also carry it as a pair." + Tail);
         await Assert.That(capped).StartsWith("WithScopeProperty key \"" + new string('k', 2_000) + "... (1 more character)\": 1", StringComparison.Ordinal);
     }
 
@@ -255,13 +311,13 @@ internal sealed class ScopePropertyShapeTests
 
         var missing = await Assert.That(() => both.GetScopeValue<object>("Tenant")).Throws<KeyNotFoundException>();
 
-        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(both, "Tenant")).IsEqualTo(
-            "scope key \"Tenant\" is carried only in scopes of type Hashtable and Dictionary<string, string>, which WithScopeProperty does not read. " + Suggest);
+        await Assert.That(ScopePropertyShape.UnreadShapeNote(both, "Tenant")).IsEqualTo(
+            "scope key \"Tenant\" is carried in scopes of type Hashtable and Dictionary<string, string>, which WithScopeProperty does not read; it may also be carried as a pair. " + Suggest);
         await Assert.That(missing!.Message).StartsWith(
             "No scope of the record carries the key \"Tenant\" as a KeyValuePair<string, object?> pair: scopes of type Hashtable and Dictionary<string, string> carry it, which GetScopeValue and WithScopeProperty do not read. ",
             StringComparison.Ordinal);
-        await Assert.That(ScopePropertyShape.NoteWhenWrongShapeOnly(twice, "Tenant")).IsEqualTo(
-            "scope key \"Tenant\" is carried only in Dictionary<string, string>, which WithScopeProperty does not read. " + Suggest);
+        await Assert.That(ScopePropertyShape.UnreadShapeNote(twice, "Tenant")).IsEqualTo(
+            "scope key \"Tenant\" is carried in Dictionary<string, string>, which WithScopeProperty does not read; it may also be carried as a pair. " + Suggest);
     }
 
     /// <summary>The line counts a record with the key in several unread shapes once, under all their types together, so
@@ -273,15 +329,15 @@ internal sealed class ScopePropertyShapeTests
         cancellationToken.ThrowIfCancellationRequested();
         const string Lead = "WithScopeProperty key \"Tenant\": ";
 
-        var alone = ScopePropertyShape.UnreadShapeLine("Tenant", [new(["Hashtable", "Dictionary<string, string>"], 1)], otherKeys: false);
+        var alone = ScopePropertyShape.UnreadShapeLine("Tenant", [new(["Hashtable", "Dictionary<string, string>"], 1)]);
         var mixed = ScopePropertyShape.UnreadShapeLine(
-            "Tenant", [new(["Hashtable", "Dictionary<string, string>"], 1), new(["Dictionary<string, string>"], 1)], otherKeys: false);
+            "Tenant", [new(["Hashtable", "Dictionary<string, string>"], 1), new(["Dictionary<string, string>"], 1)]);
 
         await Assert.That(alone).StartsWith(
-            Lead + "1 captured record(s) carry it only in scopes of type Hashtable and Dictionary<string, string>, which WithScopeProperty does not read. ",
+            Lead + "1 captured record(s) carry it in scopes of type Hashtable and Dictionary<string, string>, which WithScopeProperty does not read; a record may also carry it as a pair. ",
             StringComparison.Ordinal);
         await Assert.That(mixed).StartsWith(
-            Lead + "2 captured record(s) carry it only in scopes of types WithScopeProperty does not read (1 in Hashtable and Dictionary<string, string>, 1 in Dictionary<string, string>). ",
+            Lead + "2 captured record(s) carry it in scopes of types WithScopeProperty does not read (1 in Hashtable and Dictionary<string, string>, 1 in Dictionary<string, string>); a record may also carry it as a pair. ",
             StringComparison.Ordinal);
         await Assert.That(ScopePropertyShape.Names(["A", "B", "C"])).IsEqualTo("A, B and C");
     }
@@ -308,6 +364,30 @@ internal sealed class ScopePropertyShapeTests
     {
         for (var i = 0; i < int.MaxValue; i++)
             yield return new("k" + i.ToString(CultureInfo.InvariantCulture), "x");
+    }
+
+    /// <summary>A key whose text cannot be written: its <c>ToString()</c> throws.</summary>
+    private sealed class BadKey
+    {
+        /// <inheritdoc/>
+        public override string ToString() => Unwritable();
+
+        /// <summary>Throws, as a key whose text cannot be written does.</summary>
+        /// <returns>Never returns.</returns>
+        private static string Unwritable() => throw new NotSupportedException("bad key");
+    }
+
+    /// <summary>A key/value shape of text pairs whose enumerator throws <see cref="NotSupportedException"/>.</summary>
+    private sealed class ThrowingStringPairs : IReadOnlyCollection<KeyValuePair<string, string?>>
+    {
+        /// <inheritdoc/>
+        public int Count => 1;
+
+        /// <inheritdoc/>
+        public IEnumerator<KeyValuePair<string, string?>> GetEnumerator() => throw new NotSupportedException("no enumeration");
+
+        /// <inheritdoc/>
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     /// <summary>Returns <paramref name="count"/> pairs, not materialized, none with the key <c>Tenant</c>.</summary>

@@ -7,7 +7,7 @@ namespace LogAssertions;
 
 /// <summary>
 /// The filter of each <c>LogFilter.WithScopeProperty</c> overload: a check on a scope property under one key. Its own
-/// type, so a failure can name a key carried only in another scope shape.
+/// type, so a failure can name a scope of another shape that carries its key.
 /// </summary>
 /// <param name="key">The scope-property key the filter reads.</param>
 /// <param name="predicate">The predicate to evaluate against each record.</param>
@@ -24,11 +24,11 @@ internal sealed class ScopePropertyFilter(string key, Func<FakeLogRecord, bool> 
     /// <inheritdoc/>
     public string Description { get; } = description;
 
-    /// <summary>Returns a note for <paramref name="record"/> when it carries <see cref="Key"/> only in a scope shape
+    /// <summary>Returns a note for <paramref name="record"/> when it carries <see cref="Key"/> in a scope shape
     /// that <see cref="LogFilter.WithScopeProperty(string)"/> does not read, or <see langword="null"/>.</summary>
     /// <param name="record">The record.</param>
     /// <returns>The note line, or <see langword="null"/>.</returns>
-    internal string? NoteFor(FakeLogRecord record) => ScopePropertyShape.NoteWhenWrongShapeOnly(record, Key);
+    internal string? NoteFor(FakeLogRecord record) => ScopePropertyShape.UnreadShapeNote(record, Key);
 
     /// <summary>Returns the <see cref="ScopePropertyFilter"/>s of <paramref name="filters"/>, also inside conjunctions
     /// (not inside a negation).</summary>

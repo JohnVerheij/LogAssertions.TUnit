@@ -190,7 +190,7 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     private protected string? DescribeUnreachableKey(IReadOnlyList<FakeLogRecord> snapshot) => PropertyKeyCheck.Describe(_filters, snapshot);
 
     /// <summary>Returns <paramref name="headline"/> of a failure with too few matches, followed on the next line by how
-    /// many captured records carry a <c>WithScopeProperty</c> key of the chain only in a scope shape the filter does not
+    /// many captured records carry a <c>WithScopeProperty</c> key of the chain in a scope shape the filter does not
     /// read, when any do. Called only once the assertion has failed; reads scopes only, never a filter of the
     /// chain.</summary>
     /// <param name="headline">The headline of the failure.</param>
@@ -205,7 +205,7 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
 
     /// <summary>Returns the notes to write under each listed record of a failure: where each <c>ContainingAnywhere</c>
     /// substring of the chain occurs in it, and each <c>WithScopeProperty</c> key of <paramref name="scopeFilters"/> the
-    /// record carries only in a scope shape the filter does not read. <see langword="null"/> when there is no such
+    /// record carries in a scope shape the filter does not read. <see langword="null"/> when there is no such
     /// filter.</summary>
     /// <param name="scopeFilters">The filters whose scope-property keys get a note: the chain's, or the failed step's of
     /// a sequence.</param>
