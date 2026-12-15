@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`TUnit.Assertions`** and **`TUnit.Core`** minimum versions raised from 1.90.0 to 1.92.1.
 - **`Microsoft.Extensions.Diagnostics.Testing`** minimum version raised from 11.0.1 to 11.1.0 on `net11.0`.
 
+### Fixed
+
+- **Failure messages and dumps** threw `NotSupportedException` instead of reporting the failure when a listed record had a scope that is an array of pointers or function pointers (an `int*[]`), or such an array as a value or an item in a scope. The array is now written by its text (`System.Int32*[]`), and `ContainingAnywhere`, which threw the same exception for it, reads it as a value that is not a collection.
+
 ## [0.18.0] - 2026-12-01: property keys checked against the records, an All list per generated class, ContainingAnywhere, values compared as logged
 
 ### BREAKING
