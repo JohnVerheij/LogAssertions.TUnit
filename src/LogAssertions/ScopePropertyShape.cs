@@ -31,52 +31,68 @@ internal static class ScopePropertyShape
     internal const string SuggestMaterializedObjectPairs =
         "Use Dictionary<string, object?> (or a list of KeyValuePair<string, object?> pairs) for the scope.";
 
-    /// <summary>The generic collections of the base class library, each a public type, whose reading runs library code
+    /// <summary>The generic dictionaries of the base class library, each a public type, whose reading runs library code
     /// alone: walking their storage calls no method of a key or a value. A frozen dictionary is read through its public
     /// base, <see cref="FrozenDictionary{TKey, TValue}"/>.</summary>
-    private static readonly FrozenSet<Type> LibraryCollections = new[]
+    private static readonly FrozenSet<Type> LibraryDictionaries = new[]
     {
-        typeof(List<>),
         typeof(Dictionary<,>),
         typeof(SortedDictionary<,>),
         typeof(SortedList<,>),
         typeof(ConcurrentDictionary<,>),
-        typeof(ImmutableArray<>),
-        typeof(ImmutableList<>),
         typeof(ImmutableDictionary<,>),
         typeof(ImmutableSortedDictionary<,>),
     }.ToFrozenSet();
 
+    /// <summary>The generic sequences of the base class library, each a public type, whose reading runs library code
+    /// alone; read by their elements, as arrays are, when their element type is one of <see cref="PairHolders"/>.</summary>
+    private static readonly FrozenSet<Type> LibrarySequences = new[]
+    {
+        typeof(List<>),
+        typeof(ImmutableArray<>),
+        typeof(ImmutableList<>),
+    }.ToFrozenSet();
+
+    /// <summary>The element types that can hold a <c>KeyValuePair&lt;string, string?&gt;</c> or
+    /// <c>KeyValuePair&lt;string, object?&gt;</c> pair: those two, and <see cref="object"/> and <see cref="ValueType"/>,
+    /// which can hold one boxed (a <see cref="KeyValuePair{TKey, TValue}"/> implements no interface). A sequence of any
+    /// other element type (a <c>byte[]</c>, a <c>List&lt;int&gt;</c>, an array of pointers) holds no such pair, so it is
+    /// not read at all.</summary>
+    private static readonly FrozenSet<Type> PairHolders = new[]
+    {
+        typeof(object),
+        typeof(ValueType),
+        typeof(KeyValuePair<string, string>),
+        typeof(KeyValuePair<string, object>),
+    }.ToFrozenSet();
+
     /// <summary>Returns the type names of the scopes that carry <paramref name="key"/> in a key/value shape
     /// <c>WithScopeProperty</c> does not read, each once, in scope order; or <see langword="null"/> when none does. Every
-    /// entry is searched, not only those a failure shows. Each name is written as C# writes it, with its type arguments
+    /// entry is searched, not only those a failure shows. Each name is the one
+    /// <see cref="FakeLogRecordScopeExtensions.TypeName"/> gives, with its type arguments
     /// (<c>Dictionary&lt;string, string&gt;</c>), so two generic dictionaries of different types are told apart.</summary>
     /// <param name="record">The record.</param>
     /// <param name="key">The key.</param>
     /// <returns>The scope type names, or <see langword="null"/>.</returns>
     internal static IReadOnlyList<string>? WrongShapeScopeTypeNames(FakeLogRecord record, string key)
-    {
-        List<string>? names = null;
-        foreach (var scope in record.Scopes)
-        {
-            if (UnreadShapeTypeName(scope, key) is not { } name)
-                continue;
-
-            names ??= [];
-            if (!names.Exists(known => string.Equals(known, name, StringComparison.Ordinal)))
-                names.Add(name);
-        }
-
-        return names;
-    }
+        => new ScopeShapeCache().WrongShapeScopeTypeNames(record, key);
 
     /// <summary>Returns a note for <paramref name="record"/> when it carries <paramref name="key"/> in scope shapes that
     /// <c>WithScopeProperty</c> does not read, naming each, or <see langword="null"/>.</summary>
     /// <param name="record">The record.</param>
     /// <param name="key">The key.</param>
     /// <returns>The note line, or <see langword="null"/>.</returns>
-    internal static string? UnreadShapeNote(FakeLogRecord record, string key)
-        => WrongShapeScopeTypeNames(record, key) is { } types ? NoteLine(key, types) : null;
+    internal static string? UnreadShapeNote(FakeLogRecord record, string key) => UnreadShapeNote(record, key, new ScopeShapeCache());
+
+    /// <summary>Returns a note for <paramref name="record"/> when it carries <paramref name="key"/> in scope shapes that
+    /// <c>WithScopeProperty</c> does not read, naming each, or <see langword="null"/>; a scope that
+    /// <paramref name="cache"/> has read already is not read again.</summary>
+    /// <param name="record">The record.</param>
+    /// <param name="key">The key.</param>
+    /// <param name="cache">What the scopes of one failure hold.</param>
+    /// <returns>The note line, or <see langword="null"/>.</returns>
+    internal static string? UnreadShapeNote(FakeLogRecord record, string key, ScopeShapeCache cache)
+        => cache.WrongShapeScopeTypeNames(record, key) is { } types ? NoteLine(key, types) : null;
 
     /// <summary>Returns the message for <see cref="FakeLogRecordScopeExtensions.GetScopeValue{T}"/> when no pair scope
     /// carries <paramref name="key"/> but scopes of other shapes do.</summary>
@@ -116,32 +132,46 @@ internal static class ScopePropertyShape
     }
 
     /// <summary>Returns the name of <paramref name="scope"/>'s type, its public type (see <see cref="ListedType"/>), when
-    /// it is a key/value shape <c>WithScopeProperty</c> does not read, of a listed type, and it carries
-    /// <paramref name="key"/>; otherwise <see langword="null"/>.</summary>
+    /// it is a key/value shape <c>WithScopeProperty</c> does not read, of a listed type; otherwise
+    /// <see langword="null"/>. Reads nothing of the scope but its type.</summary>
     /// <param name="scope">The scope.</param>
-    /// <param name="key">The key.</param>
     /// <returns>The scope type name, or <see langword="null"/>.</returns>
-    private static string? UnreadShapeTypeName(object? scope, string key)
-        => scope is IEnumerable shape and not IEnumerable<KeyValuePair<string, object?>> && ListedType(shape.GetType()) is { } listed && HoldsTextKey(shape, key)
+    internal static string? UnreadShapeName(IEnumerable scope)
+        => scope is not IEnumerable<KeyValuePair<string, object?>> && ListedType(scope.GetType()) is { } listed
             ? FakeLogRecordScopeExtensions.TypeName(listed)
             : null;
 
     /// <summary>Returns the public type to name <paramref name="type"/> by when reading its elements runs library code
-    /// alone, or <see langword="null"/>: an array of any rank and lower bound, a <see cref="Hashtable"/>, exactly a type
-    /// of <see cref="LibraryCollections"/> (<see cref="List{T}"/>, <see cref="Dictionary{TKey, TValue}"/>,
+    /// alone and can find a pair, or <see langword="null"/>: a <see cref="Hashtable"/>, exactly a type of
+    /// <see cref="LibraryDictionaries"/> (<see cref="Dictionary{TKey, TValue}"/>,
     /// <see cref="SortedDictionary{TKey, TValue}"/>, <see cref="SortedList{TKey, TValue}"/>,
-    /// <see cref="ConcurrentDictionary{TKey, TValue}"/>, <see cref="ImmutableArray{T}"/>, <see cref="ImmutableList{T}"/>,
-    /// <see cref="ImmutableDictionary{TKey, TValue}"/>, <see cref="ImmutableSortedDictionary{TKey, TValue}"/>), or a frozen
-    /// dictionary, named by its public base <see cref="FrozenDictionary{TKey, TValue}"/> (only that library can derive
-    /// from it). Any other type, a collection of the test's own, a subclass, a wrapper such as <c>ReadOnlyDictionary</c>
-    /// (which reads the dictionary it wraps), or a type the list does not name yet, can run code of its own while it is
-    /// read; it is not read.</summary>
+    /// <see cref="ConcurrentDictionary{TKey, TValue}"/>, <see cref="ImmutableDictionary{TKey, TValue}"/>,
+    /// <see cref="ImmutableSortedDictionary{TKey, TValue}"/>), a frozen dictionary, named by its public base
+    /// <see cref="FrozenDictionary{TKey, TValue}"/> (only that library can derive from it), and an array of any rank and
+    /// lower bound or exactly a type of <see cref="LibrarySequences"/> (<see cref="List{T}"/>,
+    /// <see cref="ImmutableArray{T}"/>, <see cref="ImmutableList{T}"/>) whose element type is one of
+    /// <see cref="PairHolders"/>. Any other type, a collection of the test's own, a subclass, a wrapper such as
+    /// <c>ReadOnlyDictionary</c> (which reads the dictionary it wraps), or a type the list does not name yet, can run code
+    /// of its own while it is read; it is not read.</summary>
     /// <param name="type">The scope's type.</param>
     /// <returns>The public type, or <see langword="null"/>.</returns>
     private static Type? ListedType(Type type)
     {
-        if (type.IsArray || type == typeof(Hashtable) || (type.IsGenericType && LibraryCollections.Contains(type.GetGenericTypeDefinition())))
+        if (type.IsArray)
+            return PairHolders.Contains(type.GetElementType()!) ? type : null;
+
+        if (type == typeof(Hashtable))
             return type;
+
+        if (type.IsGenericType)
+        {
+            var definition = type.GetGenericTypeDefinition();
+            if (LibraryDictionaries.Contains(definition))
+                return type;
+
+            if (LibrarySequences.Contains(definition))
+                return PairHolders.Contains(type.GetGenericArguments()[0]) ? type : null;
+        }
 
         for (var baseType = type.BaseType; baseType is not null; baseType = baseType.BaseType)
         {
@@ -160,7 +190,7 @@ internal static class ScopePropertyShape
     /// <param name="shape">The scope, of a type <see cref="ListedType"/> lists.</param>
     /// <param name="key">The key.</param>
     /// <returns><see langword="true"/> when the shape holds the key.</returns>
-    private static bool HoldsTextKey(IEnumerable shape, string key)
+    internal static bool HoldsTextKey(IEnumerable shape, string key)
     {
         try
         {
@@ -174,14 +204,15 @@ internal static class ScopePropertyShape
 
     /// <summary>Returns <see langword="true"/> when an element of <paramref name="elements"/> is a
     /// <c>KeyValuePair&lt;string, string?&gt;</c> or <c>KeyValuePair&lt;string, object?&gt;</c> whose key is the text
-    /// <paramref name="key"/>. The elements are read through the non-generic enumerator, which every listed collection
+    /// <paramref name="key"/>. The elements are read through the non-generic enumerator, which every listed sequence
     /// has, also an array of more than one dimension or with a lower bound other than zero (only a one-dimensional array
     /// with a lower bound of zero has the generic one). A collection of <c>KeyValuePair&lt;string, object?&gt;</c> pairs
     /// that <c>WithScopeProperty</c> reads, such as a one-dimensional <c>KeyValuePair&lt;string, object?&gt;[]</c>, is a
     /// pair scope and never reaches here; such pairs in another array, or among the elements of a wider type (an
-    /// <c>object[]</c>, a <c>List&lt;object&gt;</c>), are a shape it does not read. Other elements, such as the arrays of
-    /// a jagged array, hold no key.</summary>
-    /// <param name="elements">The collection, of a type <see cref="ListedType"/> lists.</param>
+    /// <c>object[]</c>, a <c>List&lt;object&gt;</c>), are a shape it does not read. Other elements (a number in an
+    /// <c>object[]</c>) hold no key; a sequence whose element type cannot hold a pair (a jagged array, whose elements are
+    /// arrays) is not listed, so never read.</summary>
+    /// <param name="elements">The sequence, of a type <see cref="ListedType"/> lists.</param>
     /// <param name="key">The key.</param>
     /// <returns><see langword="true"/> when an element is a pair with the key.</returns>
     private static bool ElementsHoldTextKey(IEnumerable elements, string key)

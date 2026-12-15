@@ -678,10 +678,11 @@ internal sealed class ScopePropertyShapeCheckTests
     }
 
     /// <summary>A failure that names a <c>WithProperty</c> key no record of the matched definition carries stands in place
-    /// of the count, so it gets the lines too, right after the explanation, on <c>HasLogged</c>, on <c>WillLog</c> (when
-    /// the wait times out, and when enough records matched) and on <c>HasLoggedSequence</c> (for the keys of the step
-    /// that names it, every sub-step of an any-order group); <c>HasNotLogged</c> gets none, and a step without a scope
-    /// key gets none either.</summary>
+    /// of the count, so it gets the lines too, right after the explanation, on <c>HasLogged</c> when its count needs a
+    /// match, on <c>WillLog</c> (when the wait times out, and when enough records matched) and on
+    /// <c>HasLoggedSequence</c> (for the keys of the step that names it, every sub-step of an any-order group); a
+    /// <c>HasLogged</c> count that admits zero (<c>Never()</c>) gets none, as <c>HasNotLogged</c> gets none, and a step
+    /// without a scope key gets none either.</summary>
     [Test]
     public async Task UnreachablePropertyKey_AddsTheLines(CancellationToken cancellationToken)
     {
@@ -706,12 +707,14 @@ internal sealed class ScopePropertyShapeCheckTests
             .WithScopeProperty("Tenant").Then().Matching(ItemFailed).WithProperty("Typo", "A-1"));
         var absent = await CatchAsync(async () => await Assert.That(collector).HasNotLogged()
             .Matching(ItemFailed).WithProperty("Typo", "A-1").WithScopeProperty("Tenant"));
+        var never = await CatchAsync(async () => await Assert.That(collector).HasLogged()
+            .Matching(ItemFailed).WithProperty("Typo", "A-1").WithScopeProperty("Tenant").Never());
 
         await Assert.That((await timedOut)!.Message).Contains(
             "the wait timed out after 00:00:05: " + Typo + Environment.NewLine + TenantLine, StringComparison.Ordinal);
         foreach (var failure in new[] { counted, enough, step, group })
             await Assert.That(failure!.Message).Contains(Typo + Environment.NewLine + TenantLine, StringComparison.Ordinal);
-        foreach (var failure in new[] { otherStep, absent })
+        foreach (var failure in new[] { otherStep, absent, never })
         {
             await Assert.That(failure!.Message).Contains(Typo, StringComparison.Ordinal);
             await Assert.That(failure.Message).DoesNotContain("WithScopeProperty key", StringComparison.Ordinal);
@@ -736,6 +739,87 @@ internal sealed class ScopePropertyShapeCheckTests
             "so no such record was captured. Lower the capture floor (the minimum level passed to LogCollectorBuilder.Create, CreateTeed, AddFakeLogging or AddTeedFakeLogging) or assert at a captured level."
             + Environment.NewLine + TenantLine,
             StringComparison.Ordinal);
+    }
+
+    /// <summary>A <c>HasLogged</c> failure with too few matches whose levels sit below the capture floor keeps the floor's
+    /// note in its headline, and the line follows it.</summary>
+    [Test]
+    public async Task HasLogged_BelowTheCaptureFloor_FloorNoteThenTheLine(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var capture = LogCollectorBuilder.Create(LogLevel.Information);
+        var logger = capture.CreateLogger("Category");
+        using (logger.BeginScope(new Dictionary<string, string>(StringComparer.Ordinal) { ["Tenant"] = "acme" }))
+            DirectLog.Write(logger, "m");
+
+        var failure = await CatchAsync(async () => await Assert.That(capture.Collector).HasLogged()
+            .AtLevel(LogLevel.Debug).WithScopeProperty("Tenant"));
+
+        await Assert.That(failure!.Message).Contains(
+            "but 0 record(s) matched: this assertion only matches records at level Debug or below, while the collector's capture floor is Information, so no such record was captured. Lower the capture floor (the minimum level passed to LogCollectorBuilder.Create, CreateTeed, AddFakeLogging or AddTeedFakeLogging) or assert at a captured level."
+            + Environment.NewLine + TenantLine,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>Two records that carry the key in the same scope types, in another scope order, are counted as one set,
+    /// named in the order of the first.</summary>
+    [Test]
+    public async Task HasLogged_SameTypesInAnotherScopeOrder_CountedAsOneSet(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Hashtable table = new(StringComparer.Ordinal) { ["Tenant"] = "acme" };
+        Dictionary<string, string> strings = new(StringComparer.Ordinal) { ["Tenant"] = "acme" };
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(table))
+        using (logger.BeginScope(strings))
+            DirectLog.Write(logger, "first");
+        using (logger.BeginScope(strings))
+        using (logger.BeginScope(table))
+            DirectLog.Write(logger, "second");
+
+        var failure = await CatchAsync(async () => await Assert.That(collector).HasLogged().WithScopeProperty("Tenant"));
+
+        await Assert.That(failure!.Message).Contains(
+            "WithScopeProperty key \"Tenant\": 2 captured record(s) carry it in scopes of type Hashtable and Dictionary<string, string>, which WithScopeProperty does not read;",
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>A <c>WithScopeProperty</c> inside <c>MatchingAny(...)</c> or <c>Not(...)</c> gets no line and no note:
+    /// only the scope checks of the chain itself, and of <c>All(...)</c> / <c>MatchingAll(...)</c> in it, do.</summary>
+    [Test]
+    public async Task ScopeCheckInsideMatchingAnyOrNot_GetsNoLineAndNoNote(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var collector = ScopedStrings();
+
+        var any = await CatchAsync(async () => await Assert.That(collector).HasLogged()
+            .MatchingAny(LogFilter.WithScopeProperty("Tenant"), LogFilter.WithScopeProperty("TenantId")));
+        var not = await CatchAsync(async () => await Assert.That(collector).HasLogged()
+            .AtLevel(LogLevel.Error).Not(LogFilter.WithScopeProperty("Tenant")));
+
+        foreach (var failure in new[] { any, not })
+        {
+            await Assert.That(failure!.Message).Contains("but 0 record(s) matched", StringComparison.Ordinal);
+            await Assert.That(failure.Message).DoesNotContain("WithScopeProperty key", StringComparison.Ordinal);
+            await Assert.That(failure.Message).DoesNotContain("carried in", StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A scope that is an array of pointers, which throws <see cref="NotSupportedException"/> when it is
+    /// enumerated, is not a shape the lines read: there is no line, and nothing throws.</summary>
+    [Test]
+    public async Task ArrayOfPointersScope_NotReadForTheLines(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(Array.CreateInstance(typeof(int).MakePointerType(), 1)))
+            DirectLog.Write(logger, "m");
+
+        var lines = ScopePropertyShapeCheck.Describe([LogFilter.WithScopeProperty("Tenant")], collector.GetSnapshot());
+
+        await Assert.That(lines).IsNull();
     }
 
     /// <summary>A key carried in an array of more than one dimension is named in the line and the note.</summary>

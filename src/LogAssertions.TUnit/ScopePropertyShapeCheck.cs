@@ -25,9 +25,10 @@ internal static class ScopePropertyShapeCheck
 
     /// <summary>Describes each scope-property key of <paramref name="filters"/> (each key once, in chain order) that
     /// captured records carry in scope shapes the filter does not read, on a line of its own, counted per scope type (a
-    /// record with the key in more than one such scope counts once, under all their types together). A fact about those
-    /// scopes alone: no pair scope and no filter is read for it. Returns <see langword="null"/> when no record carries a
-    /// key so, also when the filters hold no scope-property check.</summary>
+    /// record with the key in more than one such scope counts once, under all their types together, in whatever order
+    /// its scopes have them). A fact about those scopes alone: no pair scope and no filter is read for it, and a scope the
+    /// records share is read once per key. Returns <see langword="null"/> when no record carries a key so, also when the
+    /// filters hold no scope-property check.</summary>
     /// <param name="filters">The filters of the conjunction (a chain, or one step of a sequence).</param>
     /// <param name="records">The collected records.</param>
     /// <returns>The lines, or <see langword="null"/>.</returns>
@@ -36,13 +37,14 @@ internal static class ScopePropertyShapeCheck
         if (!ScopePropertyFilter.AnyIn(filters))
             return null;
 
+        ScopeShapeCache cache = new();
         List<string> lines = [];
         foreach (var key in ScopePropertyFilter.In(filters).Select(static check => check.Key).Distinct(StringComparer.Ordinal))
         {
             List<KeyValuePair<IReadOnlyList<string>, int>> shapes = [];
             foreach (var record in records)
             {
-                if (ScopePropertyShape.WrongShapeScopeTypeNames(record, key) is { } types)
+                if (cache.WrongShapeScopeTypeNames(record, key) is { } types)
                     Count(shapes, types);
             }
 
@@ -53,15 +55,25 @@ internal static class ScopePropertyShapeCheck
         return lines.Count is 0 ? null : string.Join(Environment.NewLine, lines);
     }
 
-    /// <summary>Adds one record to the count of the set <paramref name="types"/>.</summary>
+    /// <summary>Adds one record to the count of the set <paramref name="types"/>, whatever the order of its names; a set
+    /// keeps the order of the record that showed it first.</summary>
     /// <param name="shapes">The counts per set of scope type names, in the order the sets are first seen.</param>
-    /// <param name="types">The unread scope type names of the record.</param>
+    /// <param name="types">The unread scope type names of the record, each once.</param>
     private static void Count(List<KeyValuePair<IReadOnlyList<string>, int>> shapes, IReadOnlyList<string> types)
     {
-        var index = shapes.FindIndex(shape => shape.Key.SequenceEqual(types, StringComparer.Ordinal));
+        var index = shapes.FindIndex(shape => SameSet(shape.Key, types));
         if (index < 0)
             shapes.Add(new(types, 1));
         else
             shapes[index] = new(shapes[index].Key, shapes[index].Value + 1);
     }
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="known"/> and <paramref name="types"/> name the same
+    /// scope types, compared ordinally, in any order: each lists a name once, so equal counts and containment make equal
+    /// sets.</summary>
+    /// <param name="known">The names of a set already counted.</param>
+    /// <param name="types">The names of a record.</param>
+    /// <returns><see langword="true"/> when they are the same set.</returns>
+    private static bool SameSet(IReadOnlyList<string> known, IReadOnlyList<string> types)
+        => known.Count == types.Count && types.All(type => known.Contains(type, StringComparer.Ordinal));
 }

@@ -27,8 +27,9 @@ internal sealed class ScopePropertyFilter(string key, Func<FakeLogRecord, bool> 
     /// <summary>Returns a note for <paramref name="record"/> when it carries <see cref="Key"/> in a scope shape
     /// that <see cref="LogFilter.WithScopeProperty(string)"/> does not read, or <see langword="null"/>.</summary>
     /// <param name="record">The record.</param>
+    /// <param name="cache">What the scopes of the failure hold, shared by its notes.</param>
     /// <returns>The note line, or <see langword="null"/>.</returns>
-    internal string? NoteFor(FakeLogRecord record) => ScopePropertyShape.UnreadShapeNote(record, Key);
+    internal string? NoteFor(FakeLogRecord record, ScopeShapeCache cache) => ScopePropertyShape.UnreadShapeNote(record, Key, cache);
 
     /// <summary>Returns the <see cref="ScopePropertyFilter"/>s of <paramref name="filters"/>, also inside conjunctions
     /// (not inside a negation).</summary>

@@ -292,6 +292,7 @@ internal sealed class ScopePropertyShapeTests
             new(Filled(typeof(KeyValuePair<string, object>), [1], [1], new KeyValuePair<string, object?>("Tenant", 7)), "KeyValuePair<string, object>[*]"),
             new(new object[] { 7, new KeyValuePair<string, string>("Tenant", "acme") }, "object[]"),
             new(new List<object> { "x", new KeyValuePair<string, object?>("Tenant", 7) }, "List<object>"),
+            new(new ValueType[] { 7, new KeyValuePair<string, string>("Tenant", "acme") }, "ValueType[]"),
         ];
         var square = InScope(cases[1].Key);
 
@@ -323,6 +324,81 @@ internal sealed class ScopePropertyShapeTests
         foreach (var scope in scopes)
             await Assert.That(ScopePropertyShape.UnreadShapeNote(InScope(scope), "Tenant")).IsNull();
         await Assert.That(InScope(scopes[^1]).GetScopeValue<string>("Tenant")).IsEqualTo("acme");
+    }
+
+    /// <summary>A sequence whose element type cannot hold a pair (a <c>byte[]</c>, a <c>List&lt;int&gt;</c>, an
+    /// <c>ImmutableArray&lt;Guid&gt;</c>, a jagged array, an array of pointers) is not a shape the notes read, so it is
+    /// never enumerated: an array of pointers, which throws <see cref="NotSupportedException"/> when it is enumerated,
+    /// leaves <c>GetScopeValue</c> with its <see cref="KeyNotFoundException"/>, and its record without a note.</summary>
+    [Test]
+    public async Task SequencesThatCannotHoldAPair_AreNeverEnumerated(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var pointers = Array.CreateInstance(typeof(int).MakePointerType(), 1);
+        IEnumerable[] sequences =
+        [
+            new byte[200_000],
+            new List<int> { 1 },
+            ImmutableArray.Create(Guid.Empty),
+            new[] { new[] { new KeyValuePair<string, string>("Tenant", "acme") } },
+            pointers,
+        ];
+        var record = InScope(pointers);
+
+        var missing = await Assert.That(() => record.GetScopeValue<object>("Tenant")).Throws<KeyNotFoundException>();
+
+        await Assert.That(() => Enumerate(pointers)).Throws<NotSupportedException>();
+        foreach (var sequence in sequences)
+            await Assert.That(ScopePropertyShape.UnreadShapeName(sequence)).IsNull();
+        await Assert.That(ScopePropertyShape.UnreadShapeNote(record, "Tenant")).IsNull();
+        await Assert.That(missing!.Message)
+            .IsEqualTo("No scope of the record carries the key \"Tenant\": no scope of it is a sequence of KeyValuePair<string, object?> pairs.");
+    }
+
+    /// <summary>Reads every element of <paramref name="sequence"/> through its non-generic enumerator.</summary>
+    /// <param name="sequence">The sequence.</param>
+    /// <returns>How many elements it has.</returns>
+    private static int Enumerate(IEnumerable sequence)
+    {
+        var count = 0;
+        foreach (var element in sequence)
+        {
+            _ = element;
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>One cache reads a scope that records share once per key: after the first record, a change to the scope
+    /// does not change what the cache says of the next record for the same key, while a key asked for the first time,
+    /// and a new cache, read the scope as it is now.</summary>
+    [Test]
+    public async Task ScopeShapeCache_ReadsASharedScopeOncePerKey(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var shared = Strings("Tenant");
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Category");
+        using (logger.BeginScope(shared))
+        {
+            logger.Log(LogLevel.Information, new EventId(1), "first", null, static (state, _) => state);
+            logger.Log(LogLevel.Information, new EventId(1), "second", null, static (state, _) => state);
+        }
+
+        var records = collector.GetSnapshot();
+        ScopeShapeCache cache = new();
+
+        var first = cache.WrongShapeScopeTypeNames(records[0], "Tenant");
+        shared.Remove("Tenant");
+        shared["Region"] = "eu";
+        var second = cache.WrongShapeScopeTypeNames(records[1], "Tenant");
+        var region = cache.WrongShapeScopeTypeNames(records[1], "Region");
+
+        await Assert.That(first).IsEquivalentTo(["Dictionary<string, string>"]);
+        await Assert.That(second).IsEquivalentTo(["Dictionary<string, string>"]);
+        await Assert.That(region).IsEquivalentTo(["Dictionary<string, string>"]);
+        await Assert.That(new ScopeShapeCache().WrongShapeScopeTypeNames(records[1], "Tenant")).IsNull();
     }
 
     /// <summary>Creates an array of <paramref name="elementType"/> with the given lengths and lower bounds, its first
@@ -435,6 +511,55 @@ internal sealed class ScopePropertyShapeTests
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(Array.CreateInstance(typeof(int), [1], [1]).GetType())).IsEqualTo("int[*]");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(Dictionary<string, List<int?>>))).IsEqualTo("Dictionary<string, List<int?>>");
         await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(DateTimeOffset))).IsEqualTo("DateTimeOffset");
+    }
+
+    /// <summary>A nested type is named after the types that declare it, each with its own type arguments (a type nested
+    /// in a generic type carries that type's arguments at run time); a value tuple of two to seven elements is written
+    /// with parentheses, one of one element by its generic name; <c>IntPtr</c> keeps that name, which C# accepts as well
+    /// as <c>nint</c>. <c>GetScopeValue</c> names them so in its <see cref="InvalidCastException"/>.</summary>
+    [Test]
+    public async Task TypeName_NestedTypesAndTuples(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var record = InScope(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["Outer"] = new Outer<int>(1),
+            ["Inner"] = new Outer<int>.Inner(1),
+            ["Deeper"] = new Outer<int>.Deeper<string>(1, "a"),
+            ["Tuple"] = (1, "a"),
+        });
+
+        var outer = await Assert.That(() => record.GetScopeValue<string>("Outer")).Throws<InvalidCastException>();
+        var inner = await Assert.That(() => record.GetScopeValue<string>("Inner")).Throws<InvalidCastException>();
+        var deeper = await Assert.That(() => record.GetScopeValue<string>("Deeper")).Throws<InvalidCastException>();
+        var tuple = await Assert.That(() => record.GetScopeValue<string>("Tuple")).Throws<InvalidCastException>();
+
+        await Assert.That(outer!.Message).Contains("is of type ScopePropertyShapeTests.Outer<int>,", StringComparison.Ordinal);
+        await Assert.That(inner!.Message).IsEqualTo("The scope value under \"Inner\" is of type ScopePropertyShapeTests.Outer<int>.Inner, not the string asked for.");
+        await Assert.That(deeper!.Message).Contains("is of type ScopePropertyShapeTests.Outer<int>.Deeper<string>,", StringComparison.Ordinal);
+        await Assert.That(tuple!.Message).Contains("is of type (int, string),", StringComparison.Ordinal);
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(Dictionary<string, Outer<int>.Inner[]>)))
+            .IsEqualTo("Dictionary<string, ScopePropertyShapeTests.Outer<int>.Inner[]>");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(BadKey))).IsEqualTo("ScopePropertyShapeTests.BadKey");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof((int, string)?))).IsEqualTo("(int, string)?");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(ValueTuple<int>))).IsEqualTo("ValueTuple<int>");
+        await Assert.That(FakeLogRecordScopeExtensions.TypeName(typeof(IntPtr))).IsEqualTo("IntPtr");
+    }
+
+    /// <summary>A generic type with types nested in it, for <see cref="TypeName_NestedTypesAndTuples"/>.</summary>
+    /// <typeparam name="T">Its type parameter.</typeparam>
+    /// <param name="Value">Its value.</param>
+    private sealed record Outer<T>(T Value)
+    {
+        /// <summary>A type nested in a generic type, generic at run time through it.</summary>
+        /// <param name="Value">Its value.</param>
+        internal sealed record Inner(T Value);
+
+        /// <summary>A generic type nested in a generic type.</summary>
+        /// <typeparam name="TOther">Its own type parameter.</typeparam>
+        /// <param name="Value">Its value.</param>
+        /// <param name="Other">Its other value.</param>
+        internal sealed record Deeper<TOther>(T Value, TOther Other);
     }
 
     /// <summary>Returns pairs without end, none with the key <c>Tenant</c>.</summary>

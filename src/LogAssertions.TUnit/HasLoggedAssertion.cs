@@ -191,7 +191,9 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
     }
 
     /// <summary>Checks the source and the chain's property keys, then evaluates the collector. A property key that the
-    /// records cannot carry fails in place of the count, with the lines of the scope keys in unread shapes.</summary>
+    /// records cannot carry fails in place of the count; when the count needs at least one match, as a failure with too
+    /// few matches would, with the lines of the scope keys in unread shapes (a count that admits zero, such as
+    /// <c>Never()</c>, gets none, as <c>HasNotLogged()</c> gets none).</summary>
     /// <param name="metadata">The evaluation of the assertion source.</param>
     /// <returns>The outcome.</returns>
     private AssertionResult Decide(EvaluationMetadata<FakeLogCollector> metadata)
@@ -203,9 +205,10 @@ public sealed class HasLoggedAssertion : LogAssertionBase<HasLoggedAssertion>
             return AssertionResult.Failed("collector was null");
 
         var snapshot = collector.GetSnapshot();
-        return DescribeUnreachableKey(snapshot) is { } unreachable
-            ? AssertionResult.Failed(WithUnreadScopeShape(unreachable, snapshot))
-            : Evaluate(collector, snapshot);
+        if (DescribeUnreachableKey(snapshot) is { } unreachable)
+            return AssertionResult.Failed(_count.Min > 0 ? WithUnreadScopeShape(unreachable, snapshot) : unreachable);
+
+        return Evaluate(collector, snapshot);
     }
 
     /// <summary>Evaluates the count, the capture floor, and the spacing against the collector's records. The matches

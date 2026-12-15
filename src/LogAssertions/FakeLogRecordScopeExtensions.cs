@@ -35,6 +35,18 @@ public static class FakeLogRecordScopeExtensions
         [typeof(string)] = "string",
     }.ToFrozenDictionary();
 
+    /// <summary>The value tuples C# writes with parentheses, <c>(int, string)</c>: those of two to seven elements. One of
+    /// one element, or of eight or more (whose last argument nests the rest), keeps its generic name.</summary>
+    private static readonly FrozenSet<Type> Tuples = new[]
+    {
+        typeof(ValueTuple<,>),
+        typeof(ValueTuple<,,>),
+        typeof(ValueTuple<,,,>),
+        typeof(ValueTuple<,,,,>),
+        typeof(ValueTuple<,,,,,>),
+        typeof(ValueTuple<,,,,,,>),
+    }.ToFrozenSet();
+
     /// <summary>
     /// Returns the value under <paramref name="key"/> in the scopes of <paramref name="record"/>, from the innermost scope
     /// that carries the key, as <typeparamref name="T"/>.
@@ -154,12 +166,15 @@ public static class FakeLogRecordScopeExtensions
             : "The scope value under \"" + shown + "\" is of type " + TypeName(held) + ", not the " + asked + " asked for.");
     }
 
-    /// <summary>Returns the name of <paramref name="type"/> as C# writes it: its keyword where it has one
+    /// <summary>Returns a name C# accepts for <paramref name="type"/>, without its namespace: its keyword where it has one
     /// (<see langword="int"/>, <see langword="string"/>, <see langword="object"/>), <c>long?</c> for a nullable value
-    /// type, <c>List&lt;int&gt;</c> for a
-    /// generic type, <c>KeyValuePair&lt;string, string&gt;[]</c> for an array (<c>[,]</c> for two dimensions). A
-    /// one-dimensional array with a lower bound other than zero, a type C# cannot write, is named as .NET names it:
-    /// <c>KeyValuePair&lt;string, string&gt;[*]</c>. Also names the scope type of the scope-shape messages.</summary>
+    /// type, <c>List&lt;int&gt;</c> for a generic type, <c>(int, string)</c> for a value tuple of two to seven elements,
+    /// <c>Outer&lt;int&gt;.Inner</c> for a nested type (each type argument with the type that declares it), and
+    /// <c>KeyValuePair&lt;string, string&gt;[]</c> for an array (<c>[,]</c> for two dimensions). A type C# also names by a
+    /// keyword that is not one of those keeps its .NET name, which C# accepts as well: <c>IntPtr</c> (<see langword="nint"/>). The
+    /// one name C# does not accept is that of a one-dimensional array with a lower bound other than zero, a type C# cannot
+    /// write, named as .NET names it: <c>KeyValuePair&lt;string, string&gt;[*]</c>. Also names the scope type of the
+    /// scope-shape messages.</summary>
     /// <param name="type">The type.</param>
     /// <returns>The name.</returns>
     internal static string TypeName(Type type)
@@ -173,14 +188,49 @@ public static class FakeLogRecordScopeExtensions
         if (type.IsArray)
             return TypeName(type.GetElementType()!) + ArrayBrackets(type);
 
-        if (!type.IsGenericType)
-            return type.Name;
+        Type[] arguments = type.IsGenericType ? type.GetGenericArguments() : [];
+        return type.IsGenericType && Tuples.Contains(type.GetGenericTypeDefinition())
+            ? "(" + Join(arguments, 0, arguments.Length) + ")"
+            : Declared(type, arguments, arguments.Length);
+    }
 
-        var arguments = type.GetGenericArguments();
-        var names = new string[arguments.Length];
-        for (var i = 0; i < arguments.Length; i++)
-            names[i] = TypeName(arguments[i]);
-        return type.Name.Split('`')[0] + "<" + string.Join(", ", names) + ">";
+    /// <summary>Returns the name of <paramref name="type"/> after the names of the types that declare it, as C# writes a
+    /// nested type: <c>Outer&lt;int&gt;.Inner</c>. The first <paramref name="count"/> of <paramref name="arguments"/>
+    /// belong to <paramref name="type"/> and the types around it: the outer ones take the leading arguments, as many as
+    /// they declare, and <paramref name="type"/> the rest.</summary>
+    /// <param name="type">The type.</param>
+    /// <param name="arguments">The generic arguments of the innermost type, which holds those of all.</param>
+    /// <param name="count">How many of them belong to <paramref name="type"/> and the types around it.</param>
+    /// <returns>The name.</returns>
+    private static string Declared(Type type, Type[] arguments, int count)
+    {
+        var outer = string.Empty;
+        var inherited = 0;
+        if (type.DeclaringType is { } declaring)
+        {
+            inherited = declaring.GetGenericArguments().Length;
+            outer = Declared(declaring, arguments, inherited) + ".";
+        }
+
+        var name = type.Name;
+        var tick = name.IndexOf('`', StringComparison.Ordinal);
+        var simple = tick < 0 ? name : name[..tick];
+        var own = count - inherited;
+        return own > 0 ? outer + simple + "<" + Join(arguments, inherited, own) + ">" : outer + simple;
+    }
+
+    /// <summary>Returns the names of <paramref name="count"/> of <paramref name="types"/> from
+    /// <paramref name="start"/>, joined by commas.</summary>
+    /// <param name="types">The types.</param>
+    /// <param name="start">The first.</param>
+    /// <param name="count">How many.</param>
+    /// <returns>The names.</returns>
+    private static string Join(Type[] types, int start, int count)
+    {
+        var names = new string[count];
+        for (var i = 0; i < count; i++)
+            names[i] = TypeName(types[start + i]);
+        return string.Join(", ", names);
     }
 
     /// <summary>Returns the brackets of the array type <paramref name="type"/>: <c>[]</c> for a one-dimensional array

@@ -205,8 +205,8 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
 
     /// <summary>Returns the notes to write under each listed record of a failure: where each <c>ContainingAnywhere</c>
     /// substring of the chain occurs in it, and each <c>WithScopeProperty</c> key of <paramref name="scopeFilters"/> the
-    /// record carries in a scope shape the filter does not read. <see langword="null"/> when there is no such
-    /// filter.</summary>
+    /// record carries in a scope shape the filter does not read (a scope the records share is read once for all of
+    /// them). <see langword="null"/> when there is no such filter.</summary>
     /// <param name="scopeFilters">The filters whose scope-property keys get a note: the chain's, or the failed step's of
     /// a sequence.</param>
     /// <returns>The notes, or <see langword="null"/>.</returns>
@@ -217,8 +217,9 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
         if (anywhere.Length is 0 && scope.Length is 0)
             return null;
 
+        ScopeShapeCache shapes = new();
         return record => anywhere.Select(filter => filter.FoundIn(record))
-            .Concat(scope.Select(filter => filter.NoteFor(record)).Distinct(StringComparer.Ordinal))
+            .Concat(scope.Select(filter => filter.NoteFor(record, shapes)).Distinct(StringComparer.Ordinal))
             .OfType<string>();
     }
 
