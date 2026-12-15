@@ -16,7 +16,7 @@ namespace LogAssertions;
 /// <c>IReadOnlyCollection&lt;object?&gt;</c>, such as a <c>HashSet&lt;string&gt;</c>) by its items; and anything else,
 /// also any other <see cref="IEnumerable"/> (a lazy query, a generator, a one-shot or consuming sequence), by its
 /// invariant-culture text, without enumerating it (a value-typed set such as <c>HashSet&lt;int&gt;</c>, which is neither,
-/// included). A scope itself that is an <c>IEnumerable&lt;KeyValuePair&lt;string, object?&gt;&gt;</c>, the contract of a
+/// included, and an array of pointers, whose elements cannot be boxed). A scope itself that is an <c>IEnumerable&lt;KeyValuePair&lt;string, object?&gt;&gt;</c>, the contract of a
 /// logging scope, is read as pairs also when it is not materialized. The key <c>{OriginalFormat}</c>, which names a message
 /// template, is left out of every key/value shape. A collection that throws <see cref="InvalidOperationException"/> while
 /// it is read (changed meanwhile, or a default <c>ImmutableArray&lt;T&gt;</c>) is read by its text too. No reflection.
@@ -90,10 +90,10 @@ internal static class ValueShapes
         => pairs.Where(static pair => !IsTemplate(pair.Key)).Select(static pair => Keyed(pair.Key, pair.Value));
 
     /// <summary>Returns the items of <paramref name="value"/>, up to <paramref name="limit"/> of them, with how many there
-    /// are: those of a tuple, or of a materialized collection that is not a text and not a key/value shape;
-    /// <see langword="null"/> for anything else, or when reading it throws <see cref="InvalidOperationException"/>, as a
-    /// collection changed while it is read does, and a default <c>ImmutableArray&lt;T&gt;</c> does already for its
-    /// count.</summary>
+    /// are: those of a tuple, or of a materialized collection that is not a text, not a key/value shape and not an array
+    /// of pointers (see <see cref="IsPointerArray"/>); <see langword="null"/> for anything else, or when reading it throws
+    /// <see cref="InvalidOperationException"/>, as a collection changed while it is read does, and a default
+    /// <c>ImmutableArray&lt;T&gt;</c> does already for its count.</summary>
     /// <param name="value">The value.</param>
     /// <param name="limit">The most items to return.</param>
     /// <returns>The items and their total, or <see langword="null"/>.</returns>
@@ -104,7 +104,7 @@ internal static class ValueShapes
             return value switch
             {
                 ITuple tuple => TupleItems(tuple, limit),
-                ICollection collection => Take(collection.Cast<object?>(), limit, collection.Count),
+                ICollection collection when !IsPointerArray(collection) => Take(collection.Cast<object?>(), limit, collection.Count),
                 IReadOnlyCollection<object?> collection => Take(collection, limit, collection.Count),
                 _ => null,
             };
@@ -116,12 +116,23 @@ internal static class ValueShapes
     }
 
     /// <summary>Returns <see langword="true"/> when <paramref name="value"/> is read by its elements: a materialized
-    /// key/value shape, a tuple, or a materialized collection. Looks at the type only; nothing is enumerated.</summary>
+    /// key/value shape, a tuple, or a materialized collection other than an array of pointers (see
+    /// <see cref="IsPointerArray"/>). Looks at the type only; nothing is enumerated.</summary>
     /// <param name="value">The value.</param>
     /// <returns><see langword="true"/> for a shape with elements.</returns>
     internal static bool HasElements(object value) => value
         is IReadOnlyCollection<KeyValuePair<string, object?>> or IReadOnlyCollection<KeyValuePair<string, string?>>
-        or ITuple or ICollection or IReadOnlyCollection<object?>;
+        or ITuple or ICollection or IReadOnlyCollection<object?>
+        && !IsPointerArray(value);
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="value"/> is an array of pointers or of function
+    /// pointers (an <c>int*[]</c>, a <c>delegate*&lt;void&gt;[]</c>), the element types that are no
+    /// <see cref="object"/>: its elements cannot be boxed, so enumerating it throws <see cref="NotSupportedException"/>.
+    /// Such an array has no elements here; it is read by its text, as a value that is not a collection.</summary>
+    /// <param name="value">The value.</param>
+    /// <returns><see langword="true"/> for an array of pointers.</returns>
+    private static bool IsPointerArray(object value)
+        => value is Array array && !typeof(object).IsAssignableFrom(array.GetType().GetElementType());
 
     /// <summary>Returns the own text of <paramref name="value"/>, with the invariant culture, or <see langword="null"/>
     /// when that says nothing of its own: a text that is only its type name (a type that does not override

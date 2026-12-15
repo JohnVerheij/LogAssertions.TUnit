@@ -189,19 +189,38 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     /// <returns>The explanation, or <see langword="null"/>.</returns>
     private protected string? DescribeUnreachableKey(IReadOnlyList<FakeLogRecord> snapshot) => PropertyKeyCheck.Describe(_filters, snapshot);
 
+    /// <summary>Returns <paramref name="headline"/> of a failure with too few matches, or of one in place of the count,
+    /// followed, one line per key, by how many captured records carry each <c>WithScopeProperty</c> key of the chain in
+    /// a scope shape the filter does not read, for the keys any record carries so. Called only once the assertion has
+    /// failed; reads scopes only, never a filter of the chain.</summary>
+    /// <param name="headline">The headline of the failure.</param>
+    /// <param name="snapshot">The collected records.</param>
+    /// <returns>The headline, with the lines when there are any.</returns>
+    private protected string WithUnreadScopeShape(string headline, IReadOnlyList<FakeLogRecord> snapshot)
+        => ScopePropertyShapeCheck.WithLines(headline, _filters, snapshot);
+
     /// <summary>The filters of the whole chain, for the notes under the records of a failure; a sequence gives the
     /// filters of all its steps.</summary>
     private protected virtual IEnumerable<ILogRecordFilter> ChainFilters => _filters;
 
     /// <summary>Returns the notes to write under each listed record of a failure: where each <c>ContainingAnywhere</c>
-    /// substring of the chain occurs in it. <see langword="null"/> when the chain has no such filter.</summary>
+    /// substring of the chain occurs in it, and each <c>WithScopeProperty</c> key of <paramref name="scopeFilters"/> the
+    /// record carries in a scope shape the filter does not read (a scope the records share is read once for all of
+    /// them). <see langword="null"/> when there is no such filter.</summary>
+    /// <param name="scopeFilters">The filters whose scope-property keys get a note: the chain's, or the failed step's of
+    /// a sequence.</param>
     /// <returns>The notes, or <see langword="null"/>.</returns>
-    private protected Func<FakeLogRecord, IEnumerable<string>>? RecordNotes()
+    private protected Func<FakeLogRecord, IEnumerable<string>>? RecordNotes(IReadOnlyList<ILogRecordFilter> scopeFilters)
     {
         AnywhereFilter[] anywhere = [.. AnywhereFilter.In(ChainFilters)];
-        return anywhere.Length is 0
-            ? null
-            : record => anywhere.Select(filter => filter.FoundIn(record)).OfType<string>();
+        ScopePropertyFilter[] scope = ScopePropertyFilter.AnyIn(scopeFilters) ? [.. ScopePropertyFilter.In(scopeFilters)] : [];
+        if (anywhere.Length is 0 && scope.Length is 0)
+            return null;
+
+        ScopeShapeCache shapes = new();
+        return record => anywhere.Select(filter => filter.FoundIn(record))
+            .Concat(scope.Select(filter => filter.NoteFor(record, shapes)).Distinct(StringComparer.Ordinal))
+            .OfType<string>();
     }
 
     /// <summary>Renders <paramref name="headline"/>, a blank line, the total count, and the captured records (the last 50,
@@ -210,7 +229,7 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     /// <param name="snapshot">All captured records.</param>
     /// <returns>The multi-line failure message body.</returns>
     private protected string BuildChainFailureMessage(string headline, IReadOnlyList<FakeLogRecord> snapshot)
-        => LogAssertionRendering.WithCapturedRecords(headline, snapshot, RecordNotes());
+        => LogAssertionRendering.WithCapturedRecords(headline, snapshot, RecordNotes(_filters));
 
     /// <summary>Renders a failure that had matching records: when the captured records the failure lists (the last 50)
     /// show every match, the usual message; otherwise (an older match would be hidden) the matching records themselves,
@@ -241,8 +260,10 @@ public abstract class LogAssertionBase<TSelf> : Assertion<FakeLogCollector>
     /// record.</summary>
     /// <param name="sb">The target string builder.</param>
     /// <param name="records">The records.</param>
-    private protected void AppendChainRecords(StringBuilder sb, IReadOnlyList<FakeLogRecord> records)
-        => LogAssertionRendering.AppendFailureRecords(sb, records, RecordNotes());
+    /// <param name="scopeFilters">The filters whose scope-property keys get a note; the chain's when
+    /// <see langword="null"/>.</param>
+    private protected void AppendChainRecords(StringBuilder sb, IReadOnlyList<FakeLogRecord> records, IReadOnlyList<ILogRecordFilter>? scopeFilters = null)
+        => LogAssertionRendering.AppendFailureRecords(sb, records, RecordNotes(scopeFilters ?? _filters));
 
     /// <summary>The chain's filters as one filter (a conjunction; with no filters it matches every record).</summary>
     /// <returns>The combined filter.</returns>

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Text;
 using Microsoft.Extensions.Logging.Testing;
 
 namespace LogAssertions;
@@ -13,6 +15,38 @@ public static class FakeLogRecordScopeExtensions
 {
     /// <summary>The most scope keys a <see cref="KeyNotFoundException"/> names.</summary>
     private const int KeyLimit = LogAssertionRendering.ScopeItemLimit;
+
+    /// <summary>The C# keyword of each type that has one, the name <see cref="TypeName"/> gives it.</summary>
+    private static readonly FrozenDictionary<Type, string> Keywords = new Dictionary<Type, string>
+    {
+        [typeof(bool)] = "bool",
+        [typeof(byte)] = "byte",
+        [typeof(sbyte)] = "sbyte",
+        [typeof(char)] = "char",
+        [typeof(decimal)] = "decimal",
+        [typeof(double)] = "double",
+        [typeof(float)] = "float",
+        [typeof(int)] = "int",
+        [typeof(uint)] = "uint",
+        [typeof(long)] = "long",
+        [typeof(ulong)] = "ulong",
+        [typeof(short)] = "short",
+        [typeof(ushort)] = "ushort",
+        [typeof(object)] = "object",
+        [typeof(string)] = "string",
+    }.ToFrozenDictionary();
+
+    /// <summary>The value tuples C# writes with parentheses, <c>(int, string)</c>: those of two to seven elements. One of
+    /// one element, or of eight or more (whose last argument nests the rest), keeps its generic name.</summary>
+    private static readonly FrozenSet<Type> Tuples = new[]
+    {
+        typeof(ValueTuple<,>),
+        typeof(ValueTuple<,,>),
+        typeof(ValueTuple<,,,>),
+        typeof(ValueTuple<,,,,>),
+        typeof(ValueTuple<,,,,,>),
+        typeof(ValueTuple<,,,,,,>),
+    }.ToFrozenSet();
 
     /// <summary>
     /// Returns the value under <paramref name="key"/> in the scopes of <paramref name="record"/>, from the innermost scope
@@ -35,8 +69,9 @@ public static class FakeLogRecordScopeExtensions
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="record"/> or <paramref name="key"/> is
     /// <see langword="null"/>.</exception>
-    /// <exception cref="KeyNotFoundException">No scope of the record carries the key; the message names the keys the
-    /// scopes do carry.</exception>
+    /// <exception cref="KeyNotFoundException">No scope of the record carries the key as a pair; the message names the
+    /// scope of another shape that holds the key (such as a <c>Dictionary&lt;string, string&gt;</c>) and why it does not
+    /// count, or else the keys the pair scopes do carry.</exception>
     /// <exception cref="InvalidCastException">The value is not a <typeparamref name="T"/>, or is <see langword="null"/>
     /// and <typeparamref name="T"/> cannot hold it.</exception>
     /// <exception cref="InvalidOperationException">A scope that is not materialized did not end within 1,000,000 pairs
@@ -65,6 +100,13 @@ public static class FakeLogRecordScopeExtensions
                 var shown = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key));
                 throw ValueShapes.Unending("GetScopeValue found no pair with the key \"" + shown + "\" in", record.Scopes[i]!, "it cannot tell whether the rest holds one");
             }
+        }
+
+        // Every pair scope has ended without the key (one that did not end has thrown above), so none is read again.
+        if (ScopePropertyShape.WrongShapeScopeTypeNames(record, key) is { } wrongShapes)
+        {
+            var capped = LogAssertionRendering.SingleLine(LogAssertionRendering.Cap(key));
+            throw new KeyNotFoundException(ScopePropertyShape.GetScopeValueWrongShapeMessage(capped, wrongShapes));
         }
 
         throw new KeyNotFoundException(Missing(key, keys, pairScopes));
@@ -125,23 +167,104 @@ public static class FakeLogRecordScopeExtensions
             : "The scope value under \"" + shown + "\" is of type " + TypeName(held) + ", not the " + asked + " asked for.");
     }
 
-    /// <summary>Returns the name of <paramref name="type"/> as C# writes it: <c>Int32?</c> for a nullable value type,
-    /// <c>List&lt;Int32&gt;</c> for a generic type.</summary>
+    /// <summary>Returns a name C# accepts for <paramref name="type"/>, without its namespace: its keyword where it has one
+    /// (<see langword="int"/>, <see langword="string"/>, <see langword="object"/>), <c>long?</c> for a nullable value
+    /// type, <c>List&lt;int&gt;</c> for a generic type, <c>(int, string)</c> for a value tuple of two to seven elements,
+    /// <c>Outer&lt;int&gt;.Inner</c> for a nested type (each type argument with the type that declares it), and
+    /// <c>KeyValuePair&lt;string, string&gt;[]</c> for an array (<c>[,]</c> for two dimensions, <c>int[][,]</c> for an
+    /// array of <c>int[,]</c>). A type C# also names by a
+    /// keyword that is not one of those keeps its .NET name, which C# accepts as well: <c>IntPtr</c> (<see langword="nint"/>). The
+    /// one name C# does not accept is that of a one-dimensional array with a lower bound other than zero, a type C# cannot
+    /// write, named as .NET names it: <c>KeyValuePair&lt;string, string&gt;[*]</c>. Also names the scope type of the
+    /// scope-shape messages.</summary>
     /// <param name="type">The type.</param>
     /// <returns>The name.</returns>
-    private static string TypeName(Type type)
+    internal static string TypeName(Type type)
     {
+        if (Keywords.TryGetValue(type, out var keyword))
+            return keyword;
+
         if (Nullable.GetUnderlyingType(type) is { } underlying)
             return TypeName(underlying) + "?";
 
-        if (!type.IsGenericType)
-            return type.Name;
+        if (type.IsArray)
+            return ArrayName(type);
 
-        var arguments = type.GetGenericArguments();
-        var names = new string[arguments.Length];
-        for (var i = 0; i < arguments.Length; i++)
-            names[i] = TypeName(arguments[i]);
-        return type.Name.Split('`')[0] + "<" + string.Join(", ", names) + ">";
+        Type[] arguments = type.IsGenericType ? type.GetGenericArguments() : [];
+        return type.IsGenericType && Tuples.Contains(type.GetGenericTypeDefinition())
+            ? "(" + Join(arguments, 0, arguments.Length) + ")"
+            : Declared(type, arguments, arguments.Length);
+    }
+
+    /// <summary>Returns the name of <paramref name="type"/> after the names of the types that declare it, as C# writes a
+    /// nested type: <c>Outer&lt;int&gt;.Inner</c>. The first <paramref name="count"/> of <paramref name="arguments"/>
+    /// belong to <paramref name="type"/> and the types around it: the outer ones take the leading arguments, as many as
+    /// they declare, and <paramref name="type"/> the rest.</summary>
+    /// <param name="type">The type.</param>
+    /// <param name="arguments">The generic arguments of the innermost type, which holds those of all.</param>
+    /// <param name="count">How many of them belong to <paramref name="type"/> and the types around it.</param>
+    /// <returns>The name.</returns>
+    private static string Declared(Type type, Type[] arguments, int count)
+    {
+        var outer = string.Empty;
+        var inherited = 0;
+        if (type.DeclaringType is { } declaring)
+        {
+            inherited = declaring.GetGenericArguments().Length;
+            outer = Declared(declaring, arguments, inherited) + ".";
+        }
+
+        var name = type.Name;
+        var tick = name.IndexOf('`', StringComparison.Ordinal);
+        var simple = tick < 0 ? name : name[..tick];
+        var own = count - inherited;
+        return own > 0 ? outer + simple + "<" + Join(arguments, inherited, own) + ">" : outer + simple;
+    }
+
+    /// <summary>Returns the names of <paramref name="count"/> of <paramref name="types"/> from
+    /// <paramref name="start"/>, joined by commas.</summary>
+    /// <param name="types">The types.</param>
+    /// <param name="start">The first.</param>
+    /// <param name="count">How many.</param>
+    /// <returns>The names.</returns>
+    private static string Join(Type[] types, int start, int count)
+    {
+        var names = new string[count];
+        for (var i = 0; i < count; i++)
+            names[i] = TypeName(types[start + i]);
+        return string.Join(", ", names);
+    }
+
+    /// <summary>Returns the name of the array type <paramref name="type"/>: the element type that is not an array, then
+    /// the brackets of each array from the outer to the inner one, the order C# writes them in: an array of
+    /// <c>int[,]</c> is <c>int[][,]</c>.</summary>
+    /// <param name="type">The array type.</param>
+    /// <returns>The name.</returns>
+    private static string ArrayName(Type type)
+    {
+        var brackets = new StringBuilder();
+        var element = type;
+        while (element.IsArray)
+        {
+            brackets.Append(ArrayBrackets(element));
+            element = element.GetElementType()!;
+        }
+
+        return TypeName(element) + brackets.ToString();
+    }
+
+    /// <summary>Returns the brackets of the array type <paramref name="type"/>: <c>[]</c> for a one-dimensional array
+    /// with a lower bound of zero, <c>[*]</c> for a one-dimensional array of another kind, <c>[,]</c> for two
+    /// dimensions, and a comma more for each further dimension.</summary>
+    /// <param name="type">The array type.</param>
+    /// <returns>The brackets.</returns>
+    private static string ArrayBrackets(Type type)
+    {
+        if (type.IsSZArray)
+            return "[]";
+
+        var rank = type.GetArrayRank();
+        return rank is 1 ? "[*]" : "[" + new string(',', rank - 1) + "]";
     }
 
     /// <summary>Returns the message for a key that no scope carries, with the keys the scopes do carry.</summary>

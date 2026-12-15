@@ -253,13 +253,24 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
 
     /// <summary>Describes a <c>WithProperty</c> check of a step whose key none of the collected records of a definition
     /// the same step matches carries, or returns <see langword="null"/>: each step, and each sub-step of an any-order
-    /// group, is a conjunction of its own.</summary>
+    /// group, is a conjunction of its own. The explanation is followed by the lines of that step's scope keys (of every
+    /// sub-step of a group) that captured records carry in unread shapes, as after a step that did not match.</summary>
     /// <param name="snapshot">The collected records.</param>
     /// <returns>The explanation, or <see langword="null"/>.</returns>
     private string? DescribeUnreachableKeyInSteps(IReadOnlyList<FakeLogRecord> snapshot)
-        => Conjunctions()
-            .Select(filters => PropertyKeyCheck.Describe(filters, snapshot))
-            .FirstOrDefault(static explanation => explanation is not null);
+    {
+        foreach (var step in _steps)
+        {
+            if ((step.AnyOrderSubSteps ?? [step.Filters])
+                .Select(filters => PropertyKeyCheck.Describe(filters, snapshot))
+                .FirstOrDefault(static explanation => explanation is not null) is { } unreachable)
+            {
+                return ScopePropertyShapeCheck.WithLines(unreachable, StepFilters(step), snapshot);
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Returns each conjunction of the sequence: a step's filters, or a sub-step's of an any-order group.</summary>
     /// <returns>The conjunctions, in order.</returns>
@@ -408,13 +419,38 @@ public sealed class HasLoggedSequenceAssertion : LogAssertionBase<HasLoggedSeque
             }
         }
 
+        var scopeFilters = AppendUnreadScopeShape(sb, step, snapshot);
+
         sb.AppendLine().AppendLine()
             .Append(CultureInfo.InvariantCulture, $"Captured records ({snapshot.Count} total):")
             .AppendLine();
 
-        AppendChainRecords(sb, snapshot);
+        AppendChainRecords(sb, snapshot, scopeFilters);
         return sb.ToString();
     }
+
+    /// <summary>Appends, one line per key, how many captured records carry each <c>WithScopeProperty</c> key of the
+    /// failed step (of every sub-step of a group, each key once) in a scope shape the filter does not read, for the keys
+    /// any record carries so. Only the failed step is described, from the scopes alone.</summary>
+    /// <param name="sb">The failure message.</param>
+    /// <param name="step">The step that did not match.</param>
+    /// <param name="snapshot">The collected records.</param>
+    /// <returns>The filters of the step, whose scope keys get a note under the records.</returns>
+    private static List<ILogRecordFilter> AppendUnreadScopeShape(StringBuilder sb, SequenceStep step, IReadOnlyList<FakeLogRecord> snapshot)
+    {
+        var filters = StepFilters(step);
+        if (ScopePropertyShapeCheck.Describe(filters, snapshot) is { } unread)
+            sb.AppendLine().Append(unread);
+
+        return filters;
+    }
+
+    /// <summary>Returns the filters of <paramref name="step"/>: its own, or those of all sub-steps of an any-order
+    /// group, in order.</summary>
+    /// <param name="step">The step.</param>
+    /// <returns>The filters.</returns>
+    private static List<ILogRecordFilter> StepFilters(SequenceStep step)
+        => step.AnyOrderSubSteps is null ? step.Filters : [.. step.AnyOrderSubSteps.SelectMany(static filters => filters)];
 
     private enum SequenceStepKind { Simple, AnyOrder }
 

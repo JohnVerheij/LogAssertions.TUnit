@@ -226,8 +226,10 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
         if (collector is null)
             return AssertionResult.Failed("collector was null");
 
+        // No record the chain matches can have been captured, so the wait would find none: a failure with too few matches,
+        // as the count of HasLogged reports it.
         if (TryDescribeUncapturedFloor(collector, out var floorMessage))
-            return AssertionResult.Failed(floorMessage);
+            return AssertionResult.Failed(WithUnreadScopeShape(floorMessage, collector.GetSnapshot()));
 
         // The property-key check waits for the wait's end: a record of the definition that lacks a key at the start can be
         // followed by one that carries it (a conditional enricher), so it decides on the records held when the wait ends,
@@ -246,8 +248,8 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
             var snapshot = collector.GetSnapshot();
             return AssertionResult.Failed(
                 DescribeUnreachableKey(snapshot) is { } unreachable
-                    ? headline + ": " + unreachable
-                    : BuildChainFailureMessage($"{headline} with {GetMatches(snapshot).Count} record(s) matched", snapshot));
+                    ? WithUnreadScopeShape(headline + ": " + unreachable, snapshot)
+                    : BuildChainFailureMessage(WithUnreadScopeShape($"{headline} with {GetMatches(snapshot).Count} record(s) matched", snapshot), snapshot));
         }
     }
 
@@ -270,7 +272,7 @@ public sealed class WillLogAssertion : LogAssertionBase<WillLogAssertion>
             // Enough matches end the wait, also ones that only a check accepting a missing value admits (an expected
             // null): the key check decides on the records held now, as HasLogged does. Fewer, as after a Clear(), wait on.
             if (matches.Count >= _count.Min && DescribeUnreachableKey(snapshot) is { } unreachable)
-                return AssertionResult.Failed(unreachable);
+                return AssertionResult.Failed(WithUnreadScopeShape(unreachable, snapshot));
 
             if (matches.Count > _count.Max)
             {

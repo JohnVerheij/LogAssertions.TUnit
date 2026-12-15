@@ -493,7 +493,8 @@ public static class LogFilter
     public static ILogRecordFilter WithScopeProperty(string key, object? value)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return new PredicateFilter(
+        return new ScopePropertyFilter(
+            key,
             r => ScopePropertyMatches(r, key, v => Equals(v, value)),
             string.Format(CultureInfo.InvariantCulture, "Scope {0} = {1}", key, value ?? "null"));
     }
@@ -513,7 +514,8 @@ public static class LogFilter
     public static ILogRecordFilter WithScopeProperty(string key)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return new PredicateFilter(
+        return new ScopePropertyFilter(
+            key,
             r => ScopePropertyMatches(r, key, static _ => true),
             "Scope " + key + " present");
     }
@@ -530,7 +532,8 @@ public static class LogFilter
     {
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(predicate);
-        return new PredicateFilter(
+        return new ScopePropertyFilter(
+            key,
             r => ScopePropertyMatches(r, key, predicate),
             "Scope " + key + " matches predicate");
     }
@@ -557,7 +560,8 @@ public static class LogFilter
     public static ILogRecordFilter WithScopeProperty<T>(string key, T value)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return new PredicateFilter(
+        return new ScopePropertyFilter(
+            key,
             r => ScopePropertyMatches(r, key, v => v is T typed && EqualityComparer<T>.Default.Equals(typed, value)),
             string.Format(CultureInfo.InvariantCulture, "Scope {0} = {1}", key, value));
     }
@@ -580,7 +584,8 @@ public static class LogFilter
     {
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(predicate);
-        return new PredicateFilter(
+        return new ScopePropertyFilter(
+            key,
             r => ScopePropertyMatches(r, key, v => v is T typed && predicate(typed)),
             "Scope " + key + " matches predicate");
     }

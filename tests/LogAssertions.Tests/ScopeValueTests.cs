@@ -71,11 +71,11 @@ internal sealed class ScopeValueTests
         var nullable = await Assert.That(() => record.GetScopeValue<long?>("Count")).Throws<InvalidCastException>();
         var generic = await Assert.That(() => record.GetScopeValue<List<int?>>("Count")).Throws<InvalidCastException>();
 
-        await Assert.That(notNull!.Message).IsEqualTo("The scope value under \"Gone\" is null, which Int32 cannot hold.");
-        await Assert.That(otherType!.Message).IsEqualTo("The scope value under \"Count\" is of type Int32, not the String asked for.");
-        await Assert.That(widened!.Message).IsEqualTo("The scope value under \"Count\" is of type Int32, not the Int64 asked for.");
-        await Assert.That(nullable!.Message).IsEqualTo("The scope value under \"Count\" is of type Int32, not the Int64? asked for.");
-        await Assert.That(generic!.Message).IsEqualTo("The scope value under \"Count\" is of type Int32, not the List<Int32?> asked for.");
+        await Assert.That(notNull!.Message).IsEqualTo("The scope value under \"Gone\" is null, which int cannot hold.");
+        await Assert.That(otherType!.Message).IsEqualTo("The scope value under \"Count\" is of type int, not the string asked for.");
+        await Assert.That(widened!.Message).IsEqualTo("The scope value under \"Count\" is of type int, not the long asked for.");
+        await Assert.That(nullable!.Message).IsEqualTo("The scope value under \"Count\" is of type int, not the long? asked for.");
+        await Assert.That(generic!.Message).IsEqualTo("The scope value under \"Count\" is of type int, not the List<int?> asked for.");
         await Assert.That(record.GetScopeValue<List<int?>>("Gone")).IsNull();
     }
 
@@ -105,7 +105,8 @@ internal sealed class ScopeValueTests
         var empty = await Assert.That(() => InScopes(new Dictionary<string, object?>(StringComparer.Ordinal)).GetScopeValue<object>("Typo"))
             .Throws<KeyNotFoundException>();
 
-        await Assert.That(strings!.Message).IsEqualTo(none.Message);
+        await Assert.That(strings!.Message).Contains("a scope of type Dictionary<string, string> carries it", StringComparison.Ordinal);
+        await Assert.That(strings.Message).Contains(ScopePropertyShape.ExportedShape, StringComparison.Ordinal);
         await Assert.That(empty!.Message).IsEqualTo("No scope of the record carries the key \"Typo\": its scopes of KeyValuePair<string, object?> pairs are empty.");
     }
 
