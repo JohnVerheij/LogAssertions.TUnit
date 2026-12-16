@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -93,7 +94,7 @@ internal sealed class LazyScopeFailureTests
         cancellationToken.ThrowIfCancellationRequested();
         FakeLogCollector collector = new();
         FakeLogger logger = new(collector, "Db");
-        using (logger.BeginScope(new EndlessText()))
+        using (logger.BeginScope(new OutOfMemoryText()))
             DirectLog.Write(logger, "query ran");
 
         await Assert.That(async () => await Assert.That(collector).HasLogged().Containing("absent", StringComparison.Ordinal))
@@ -244,11 +245,16 @@ internal sealed class LazyScopeFailureTests
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
-    /// <summary>A value whose text is longer than a string can be, which throws at once.</summary>
-    private sealed class EndlessText
+    /// <summary>A value whose text runs out of memory, thrown as it is: what a too large allocation throws differs per
+    /// runtime.</summary>
+    private sealed class OutOfMemoryText
     {
         /// <inheritdoc/>
-        public override string ToString() => new('x', int.MaxValue);
+        public override string ToString()
+        {
+            ExceptionDispatchInfo.Throw(Activator.CreateInstance<OutOfMemoryException>());
+            return string.Empty;
+        }
     }
 
     /// <summary>A value whose text cannot be written.</summary>
