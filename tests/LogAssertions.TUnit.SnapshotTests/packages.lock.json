@@ -10,9 +10,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.354, )",
-        "resolved": "3.0.354",
-        "contentHash": "YNLhRctGEHazSMLbG9mwHjt4Tyl7r2Qd/dZl4OclI0NO2t25M+ZrH/93rDfKKLcWhOGrUjYpBKJYazihnPeMDg=="
+        "requested": "[3.0.357, )",
+        "resolved": "3.0.357",
+        "contentHash": "nzWNUgf4ajISwua79dVBrv0fFCXwHWIFGUONrKsmdysiuRrkok8UIvmmETY5ZRmRGhcdrCBBBTyj2ce34Dny9w=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
@@ -274,7 +274,7 @@
       "logassertions.tunit": {
         "type": "Project",
         "dependencies": {
-          "LogAssertions": "[0.18.0, )",
+          "LogAssertions": "[0.19.0, )",
           "TUnit.Assertions": "[1.92.1, )",
           "TUnit.Core": "[1.92.1, )"
         }
@@ -312,9 +312,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.354, )",
-        "resolved": "3.0.354",
-        "contentHash": "YNLhRctGEHazSMLbG9mwHjt4Tyl7r2Qd/dZl4OclI0NO2t25M+ZrH/93rDfKKLcWhOGrUjYpBKJYazihnPeMDg=="
+        "requested": "[3.0.357, )",
+        "resolved": "3.0.357",
+        "contentHash": "nzWNUgf4ajISwua79dVBrv0fFCXwHWIFGUONrKsmdysiuRrkok8UIvmmETY5ZRmRGhcdrCBBBTyj2ce34Dny9w=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
@@ -524,7 +524,7 @@
       "logassertions.tunit": {
         "type": "Project",
         "dependencies": {
-          "LogAssertions": "[0.18.0, )",
+          "LogAssertions": "[0.19.0, )",
           "TUnit.Assertions": "[1.92.1, )",
           "TUnit.Core": "[1.92.1, )"
         }
