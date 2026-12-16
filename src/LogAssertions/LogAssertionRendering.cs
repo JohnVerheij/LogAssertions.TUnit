@@ -312,7 +312,24 @@ public static class LogAssertionRendering
     /// <param name="sb">The target string builder.</param>
     /// <param name="scope">The scope.</param>
     private static void AppendScope(StringBuilder sb, object? scope)
-        => sb.Append(scope is null ? "null" : SingleLine(ScopeText(scope)));
+        => sb.Append(scope is null ? "null" : SingleLine(ReadableText(scope)));
+
+    /// <summary>Returns the text of one scope, or its type and what reading it threw: a scope can run code of the test's
+    /// own (an enumerator, a <see cref="object.ToString"/>), and an exception from it must not take the place of the
+    /// failure that is being written.</summary>
+    /// <param name="scope">The scope.</param>
+    /// <returns>The text, possibly on more than one line.</returns>
+    private static string ReadableText(object scope)
+    {
+        try
+        {
+            return ScopeText(scope);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return FakeLogRecordScopeExtensions.TypeName(scope.GetType()) + " (not readable: " + exception.GetType().Name + ")";
+        }
+    }
 
     /// <summary>Returns the text of one scope for <see cref="AppendScope"/>: its pairs, its items, or its own text.</summary>
     /// <param name="scope">The scope.</param>
