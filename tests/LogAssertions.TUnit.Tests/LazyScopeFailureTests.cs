@@ -57,6 +57,49 @@ internal sealed class LazyScopeFailureTests
         await Assert.That(exception.Message).Contains("[info] Db: query ran", StringComparison.Ordinal);
     }
 
+    /// <summary>A scope that throws anything while its line is written leaves the assertion's failure as it is, and the line
+    /// says what it could not read: a pair scope, a collection, a value inside a dictionary, and the text of a scope.</summary>
+    [Test]
+    public async Task ScopeThatThrowsWhileItIsWritten_KeepsTheAssertionFailure(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Db");
+        using (logger.BeginScope(new ThrowingPairs()))
+        using (logger.BeginScope(new ThrowingCollection()))
+        using (logger.BeginScope(new Dictionary<string, object?>(StringComparer.Ordinal) { ["Query"] = new ThrowingText() }))
+        using (logger.BeginScope(new ThrowingText()))
+        using (logger.BeginScope("readable"))
+            DirectLog.Write(logger, "query ran");
+
+        var exception = await CatchAsync(async () => await Assert.That(collector).HasLogged().Containing("absent", StringComparison.Ordinal));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(exception!.Message).Contains("0 record(s) matched", StringComparison.Ordinal);
+            await Assert.That(exception.Message).Contains("[info] Db: query ran", StringComparison.Ordinal);
+            await Assert.That(exception.Message).Contains("ThrowingPairs (not readable: NotSupportedException)", StringComparison.Ordinal);
+            await Assert.That(exception.Message).Contains("ThrowingCollection (not readable: NotSupportedException)", StringComparison.Ordinal);
+            await Assert.That(exception.Message).Contains("Dictionary<string, object> (not readable: FormatException)", StringComparison.Ordinal);
+            await Assert.That(exception.Message).Contains("ThrowingText (not readable: FormatException)", StringComparison.Ordinal);
+            await Assert.That(exception.Message).Contains("readable" + Environment.NewLine, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Running out of memory while a scope is written is not hidden.</summary>
+    [Test]
+    public async Task ScopeThatRunsOutOfMemory_IsNotHidden(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        FakeLogger logger = new(collector, "Db");
+        using (logger.BeginScope(new EndlessText()))
+            DirectLog.Write(logger, "query ran");
+
+        await Assert.That(async () => await Assert.That(collector).HasLogged().Containing("absent", StringComparison.Ordinal))
+            .Throws<OutOfMemoryException>();
+    }
+
     /// <summary>Fifty records with a million-element array in their scope give a failure message of a few kilobytes.</summary>
     [Test]
     public async Task LargeArrayScope_KeepsTheMessageShort(CancellationToken cancellationToken)
@@ -173,6 +216,50 @@ internal sealed class LazyScopeFailureTests
         yield return new("Token", first);
         for (var i = 0; i < int.MaxValue; i++)
             yield return new("k" + i.ToString(CultureInfo.InvariantCulture), "x");
+    }
+
+    /// <summary>A pair scope of the test's own whose enumerator throws.</summary>
+    private sealed class ThrowingPairs : IReadOnlyCollection<KeyValuePair<string, object?>>
+    {
+        /// <inheritdoc/>
+        public int Count => 1;
+
+        /// <inheritdoc/>
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() => throw new NotSupportedException("no enumeration");
+
+        /// <inheritdoc/>
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>A collection of the test's own whose enumerator throws.</summary>
+    private sealed class ThrowingCollection : IReadOnlyCollection<object?>
+    {
+        /// <inheritdoc/>
+        public int Count => 1;
+
+        /// <inheritdoc/>
+        public IEnumerator<object?> GetEnumerator() => throw new NotSupportedException("no enumeration");
+
+        /// <inheritdoc/>
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>A value whose text is longer than a string can be, which throws at once.</summary>
+    private sealed class EndlessText
+    {
+        /// <inheritdoc/>
+        public override string ToString() => new('x', int.MaxValue);
+    }
+
+    /// <summary>A value whose text cannot be written.</summary>
+    private sealed class ThrowingText
+    {
+        /// <inheritdoc/>
+        public override string ToString() => Unwritable();
+
+        /// <summary>Throws.</summary>
+        /// <returns>Never.</returns>
+        private static string Unwritable() => throw new FormatException("no text");
     }
 
     /// <summary>A sequence whose enumeration throws, as a disposed query does.</summary>

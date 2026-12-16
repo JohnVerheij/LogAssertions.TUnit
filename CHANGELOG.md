@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Failure messages and dumps** threw the exception of a scope's own code, such as its enumerator or its `ToString()`, instead of reporting the failure when a listed record had such a scope. The scope line now names the type and the exception: `scope: QueryScope (not readable: NotSupportedException)`.
+
 ## [0.19.0] - 2026-12-15: failures note scope keys carried in scope shapes WithScopeProperty does not read
 
 ### Changed
