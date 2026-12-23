@@ -667,12 +667,11 @@ method that stays `private` match with `WithEventId(...)` or `WithEventName(...)
 - Test projects that reference a shared test-utilities project can use the classes generated there *(v0.20.0+)*: when a
   referenced assembly opts in the same product assembly and names the test project in its `[InternalsVisibleTo]`, the
   test project uses those classes and generates only the ones that are not there. Info `LOGA006` at the attribute says
-  which assembly they come from. A class there that lacks a definition of a method the test project sees does not serve,
-  and as its name is taken, the test project gets `LOGA004`: name the utilities in the `[InternalsVisibleTo]` of the
-  product too, so both see the same methods. The same goes for a class with another definition of a method, from an
-  assembly that was built against another build of the product: build it again. The `All` list of a shared class has every
-  method that the utilities see, also one that the test project does not; when such a method is itself named `All`, the
-  class has no list and does not serve.
+  which assembly they come from. A class there serves when it has the definitions that the test project would generate,
+  no fewer and no more, so its `All` list is the same too. Another class of that name does not serve, and as the name is
+  taken, the test project gets `LOGA004`. When the two projects see different methods, name both in the
+  `[InternalsVisibleTo]` of the product; when the utilities were built against another build of the product, build them
+  again. The class of a type that the product no longer has is not checked.
 - `LogContractRenderer.Render` takes generated definitions like captured ones.
 - Each generated class has an `All` list *(v0.18.0+)*: every definition of the class, sorted by method name (ordinal),
   so `LogContractRenderer.Render(OrderServiceLogDefinitions.All)` is the [contract](#pin-the-log-contract) of the whole
@@ -1213,7 +1212,7 @@ What the rule reports:
   method has every text; for `ContainingAny`, every text is in the template of a method, and the fix names those methods.
 - **A text that one or two methods have.** A text that more methods share is a text check on purpose. Of two methods, a
   constant level filter in the same check (`AtLevel(LogLevel.Error)`) leaves out the one that logs at another level, and
-  `NotContaining("...")` the one whose template has that text.
+  a `NotContaining("...")` by `Ordinal` or `OrdinalIgnoreCase` the one whose template has that text.
 - **Methods of the assemblies the project opts in** with `GenerateLogDefinitions`, of the referenced ones that name it in
   `[InternalsVisibleTo]`, and of the ones whose generated classes a referenced test-utilities assembly shares. For an
   assembly without the attribute the message asks for it, and the fix is there once the definitions are.

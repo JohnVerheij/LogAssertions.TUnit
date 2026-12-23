@@ -26,11 +26,10 @@ internal static class GeneratedClass
     }
 
     /// <summary>
-    /// Returns the referenced assembly whose generated class serves for <paramref name="type"/>: it has the definition the
-    /// test project would generate for each method. A class without one of them (the utilities do not see the product's
-    /// internals) does not serve, nor does one with another (they were built against another build of the product), nor
-    /// one whose <c>All</c> is the definition of a method that only the utilities see, where the test project expects the
-    /// list.
+    /// Returns the referenced assembly whose generated class serves for <paramref name="type"/>: it has the definitions the
+    /// test project would generate, no fewer and no more, so its <c>All</c> list is the same too. A class of utilities that
+    /// see other methods of the product does not serve, nor does one of utilities that were built against another build of
+    /// it. The test project cannot tell a method that only the utilities see from one that the product no longer has.
     /// </summary>
     /// <param name="compilation">The compilation of the test project, without generated sources.</param>
     /// <param name="type">The definitions the test project would generate.</param>
@@ -39,7 +38,7 @@ internal static class GeneratedClass
         => Of(compilation, type) is { } existing
             && !SymbolEqualityComparer.Default.Equals(existing.ContainingAssembly, compilation.Assembly)
             && type.Methods.All(method => HasDefinition(existing, type, method))
-            && !(type.ListsAll && existing.GetMembers(DefinitionScanner.AllListName).Any(static member => DefinitionVersion.On(member) is not null))
+            && existing.GetMembers().All(member => DefinitionVersion.On(member) is null || type.Methods.Any(method => string.Equals(method.MethodName, member.Name, StringComparison.Ordinal)))
             ? existing.ContainingAssembly
             : null;
 

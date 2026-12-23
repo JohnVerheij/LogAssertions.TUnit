@@ -94,15 +94,13 @@ internal sealed class SharedDefinitionTests
     }
 
     /// <summary>Verifies LOGA004, as for any taken name, where a class of the same name does not serve: it has no
-    /// definition for a method only the test project sees; its <c>All</c> is the definition of a method only the utilities
-    /// see, not the list; two references have the class, so its name is ambiguous; or a class the generator did not write has
-    /// the name, in an assembly that opts in nothing or in one that does, with other fields or with fields that only look
-    /// like definitions.</summary>
+    /// definition for a method only the test project sees; two references have the class, so its name is ambiguous; or a class
+    /// the generator did not write has the name, in an assembly that opts in nothing or in one that does, with other fields or
+    /// with fields that only look like definitions.</summary>
     /// <param name="scenario">What has the class.</param>
     /// <param name="cancellationToken">The test cancellation token.</param>
     [Test]
     [Arguments("a class without a method")]
-    [Arguments("a class without a list")]
     [Arguments("two classes")]
     [Arguments("a class of an assembly without the opt-in")]
     [Arguments("a class with other fields")]
@@ -112,13 +110,11 @@ internal sealed class SharedDefinitionTests
         const string ownClass = "namespace Shop {{ public static class OrderLogLogDefinitions {{ public static readonly {0} Shipped = null!; }} }}";
         var product = GeneratorHarness.Product(
             "Shop",
-            (scenario is "a class without a list" ? Friend.Replace("Consumer", "Utilities", StringComparison.Ordinal) : Friend)
-                + "namespace Shop { public static class OrderLog { " + Method("Shipped", "public")
-                + (scenario is "a class without a method" ? Method("Packed", "internal") : "")
-                + (scenario is "a class without a list" ? Method("All", "internal") : "") + " } }");
+            Friend + "namespace Shop { public static class OrderLog { " + Method("Shipped", "public")
+                + (scenario is "a class without a method" ? Method("Packed", "internal") : "") + " } }");
         MetadataReference[] references = scenario switch
         {
-            "a class without a method" or "a class without a list" => [GeneratorHarness.TestAssembly("Utilities", OptIn + Friend, product)],
+            "a class without a method" => [GeneratorHarness.TestAssembly("Utilities", OptIn + Friend, product)],
             "two classes" => [GeneratorHarness.TestAssembly("Utilities", OptIn + Friend, product), GeneratorHarness.TestAssembly("More", OptIn + Friend, product)],
             "a class of an assembly without the opt-in" =>
                 [GeneratorHarness.Product("Library", string.Format(CultureInfo.InvariantCulture, ownClass, "LogAssertions.LogDefinition"))],
@@ -172,6 +168,32 @@ internal sealed class SharedDefinitionTests
             "Shop",
             "using Microsoft.Extensions.Logging; namespace Shop { public static class OrderLog { [LoggerMessage(" + attribute
                 + ")] public static void Shipped(ILogger logger, " + parameters + ") { } } }");
+    }
+
+    /// <summary>Verifies a class with a definition that the test project would not generate does not serve, as its
+    /// <c>All</c> list has that definition too: of a method the product no longer has, of one that only the utilities see, or
+    /// of such a one named <c>All</c>, whose class has no list. LOGA004 says so.</summary>
+    /// <param name="method">The method.</param>
+    /// <param name="accessibility">Its accessibility.</param>
+    /// <param name="inProduct">Whether the product still has it.</param>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    [Test]
+    [Arguments("Packed", "public", false)]
+    [Arguments("Packed", "internal", true)]
+    [Arguments("All", "internal", true)]
+    public async Task ClassWithOneMoreMethodDoesNotServeAsync(string method, string accessibility, bool inProduct, CancellationToken cancellationToken)
+    {
+        var utilities = GeneratorHarness.TestAssembly("Utilities", OptIn + Friend, Build(Method(method, accessibility)));
+        var run = GeneratorHarness.Run(GeneratorHarness.Consumer(OptIn, Build(inProduct ? Method(method, accessibility) : ""), utilities), cancellationToken);
+
+        await Assert.That(run.Errors).IsEmpty();
+        await Assert.That(run.Sources).IsEmpty();
+        await Assert.That(run.Diagnostics.Single().Id).IsEqualTo("LOGA004");
+
+        static MetadataReference Build(string more) => GeneratorHarness.Product(
+            "Shop",
+            Friend.Replace("Consumer", "Utilities", StringComparison.Ordinal)
+                + "namespace Shop { public static class OrderLog { " + Method("Shipped", "public") + more + " } }");
     }
 
     /// <summary>Verifies the class serves when the utilities generated it for the same type in another assembly, such as one
