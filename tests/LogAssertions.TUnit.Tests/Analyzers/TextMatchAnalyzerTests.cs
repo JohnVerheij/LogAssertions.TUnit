@@ -15,8 +15,8 @@ namespace LogAssertions.TUnit.Tests.Analyzers;
 internal sealed class TextMatchAnalyzerTests
 {
     /// <summary>The product the snippets test: log methods that share texts in different numbers and at different
-    /// levels, an escaped brace, two placeholders that touch and one that is not closed, the name of a method in the text,
-    /// a method without a message, a private one, and two that share a name.</summary>
+    /// levels, an escaped brace with a placeholder and without one, two placeholders that touch and one that is not closed,
+    /// the name of a method in the text, a method without a message, a private one, and two that share a name.</summary>
     internal const string ShopSource = """
         using Microsoft.Extensions.Logging;
 
@@ -61,6 +61,9 @@ internal sealed class TextMatchAnalyzerTests
 
                 [LoggerMessage(EventId = 12, Level = LogLevel.Information, Message = "Lane {From}{To} joined {unclosed")]
                 internal static void Joined(ILogger logger, int from, int to) { }
+
+                [LoggerMessage(EventId = 13, Level = LogLevel.Information, Message = "Gate {{north}} closed")]
+                internal static void Closed(ILogger logger) { }
             }
         }
         """;
@@ -119,6 +122,7 @@ internal sealed class TextMatchAnalyzerTests
     [Arguments("await Assert.That(collector).HasLogged().Matching(new System.Text.RegularExpressions.Regex(\"4.\")).{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|};", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"GetStatus failed\", StringComparison.Ordinal)|};", "Matching(OrderLogLogDefinitions.StatusFailed)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"joined \", StringComparison.Ordinal)|};", "Matching(OrderLogLogDefinitions.Joined)")]
+    [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:ContainingAll(StringComparison.Ordinal, \"Gate \", \"north\", \" closed\")|};", "Matching(OrderLogLogDefinitions.Closed)")]
     [Arguments("await Assert.That(collector).HasLogged().AtMostOncePer(TimeSpan.FromSeconds(1)).{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|};", "Matching(OrderLogLogDefinitions.Shipped)")]
     public async Task Report_NeedsAMatch_NamesTheDefinitions(string statement, string definitions, CancellationToken cancellationToken)
     {
@@ -162,6 +166,8 @@ internal sealed class TextMatchAnalyzerTests
     [Arguments("await Assert.That(collector).HasLogged().AtAnyLevel(new LogLevel[2]).{|LOGA007:Containing(\"declined\", StringComparison.Ordinal)|};", "MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"declined\", StringComparison.Ordinal)|}.NotContaining(\"service\", StringComparison.Ordinal);", "Matching(OrderLogLogDefinitions.Declined)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"declined\", StringComparison.Ordinal)|}.NotContaining(\"SERVICE\", StringComparison.Ordinal);", "MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable)")]
+    [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"declined\", StringComparison.Ordinal)|}.NotContaining(\"SERVICE\", StringComparison.OrdinalIgnoreCase);", "Matching(OrderLogLogDefinitions.Declined)")]
+    [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"declined\", StringComparison.Ordinal)|}.NotContaining(\"SERVICE\", StringComparison.InvariantCultureIgnoreCase);", "MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"declined\", StringComparison.Ordinal)|}.NotContaining(text, StringComparison.Ordinal);", "MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable)")]
     [Arguments("await Assert.That(collector).HasLogged().AtLevel(LogLevel.Error).{|LOGA007:Containing(\"Stock level\", StringComparison.Ordinal)|};", "Matching(OrderLogLogDefinitions.Stock)")]
     [Arguments("await Assert.That(collector).HasLogged().AtLevelOrAbove(level).{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|};", "Matching(OrderLogLogDefinitions.Shipped)")]
@@ -209,6 +215,8 @@ internal sealed class TextMatchAnalyzerTests
     /// <param name="statement">The statement.</param>
     /// <param name="cancellationToken">The test's token.</param>
     [Test]
+    // The record of a method without parameters keeps the doubled braces of its template.
+    [Arguments("await Assert.That(collector).HasLogged().Containing(\"Gate {north}\", StringComparison.Ordinal);")]
     // It can pass without a match: the text also excludes the line from a source without a definition.
     [Arguments("await Assert.That(collector).HasNotLogged().Containing(\"shipped\", StringComparison.Ordinal);")]
     [Arguments("await Assert.That(collector).HasLoggedNothing().Containing(\"shipped\", StringComparison.Ordinal);")]
@@ -409,7 +417,7 @@ internal sealed class TextMatchAnalyzerTests
 
     /// <summary>Two types of one assembly whose generated classes would have one name get none (LOGA003), so a check on
     /// their texts is left alone: with the attribute, and without it, as the attribute would not help. Another type of the
-    /// assembly is reported as always.</summary>
+    /// assembly is reported as always, also one whose class name only a type without a definition has.</summary>
     /// <param name="optIn">Whether the project opts in the assembly.</param>
     /// <param name="cancellationToken">The test's token.</param>
     [Test]
@@ -442,15 +450,103 @@ internal sealed class TextMatchAnalyzerTests
                 [LoggerMessage(EventId = 3, Level = LogLevel.Information, Message = "Tank filled")]
                 internal static void Filled(ILogger logger) { }
             }
+
+            internal static class Fan
+            {
+                internal static class Log
+                {
+                    [LoggerMessage(EventId = 4, Level = LogLevel.Information, Message = "Fan on")]
+                    internal static void Turned(ILogger logger) { }
+
+                    [LoggerMessage(EventId = 5, Level = LogLevel.Information, Message = "Fan at {Speed}")]
+                    internal static void Turned(ILogger logger, int speed) { }
+                }
+            }
+
+            internal static class Fan_Log
+            {
+                [LoggerMessage(EventId = 6, Level = LogLevel.Information, Message = "Fan stopped")]
+                internal static void Stopped(ILogger logger) { }
+            }
             """);
         var source = InMethod("""
             await Assert.That(collector).HasLogged().Containing("Pump started", StringComparison.Ordinal);
             await Assert.That(collector).HasLogged().Containing("Valve opened", StringComparison.Ordinal);
             await Assert.That(collector).HasLogged().{|LOGA007:Containing("Tank filled", StringComparison.Ordinal)|};
+            await Assert.That(collector).HasLogged().{|LOGA007:Containing("Fan stopped", StringComparison.Ordinal)|};
             """).Replace(OptIn, optIn ? "[assembly: GenerateLogDefinitions(typeof(Pump))]\n" : string.Empty, StringComparison.Ordinal);
 
         await AnalyzerHarness.VerifyAsync(source, [product], cancellationToken);
     }
+
+    /// <summary>A text that a method of each of two products has is reported only when the project can have both definitions:
+    /// not when opting in a second product takes a class away, as both have a type for it (LOGA003). That type can be the one
+    /// of the method or another one.</summary>
+    /// <param name="firstOptedIn">Whether the project opts in the first product already.</param>
+    /// <param name="second">The type of the second product that logs the text.</param>
+    /// <param name="other">Another type of the second product.</param>
+    /// <param name="advice">The end of the message, or <see langword="null"/> for no report.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments(false, "PumpLog", "TankLog", null)]
+    [Arguments(false, "MotorLog", "PumpLog", null)]
+    [Arguments(true, "MotorLog", "PumpLog", null)]
+    [Arguments(false, "MotorLog", "TankLog", "MatchingAny(PumpLogLogDefinitions.Started, MotorLogLogDefinitions.Started), after a GenerateLogDefinitions attribute for assembly 'First' and 'Second'")]
+    [Arguments(true, "MotorLog", "TankLog", "MatchingAny(PumpLogLogDefinitions.Started, MotorLogLogDefinitions.Started), after a GenerateLogDefinitions attribute for assembly 'Second'")]
+    public async Task Report_TwoProducts_OnlyWhenBothCanBeOptedIn(bool firstOptedIn, string second, string other, string? advice, CancellationToken cancellationToken)
+    {
+        MetadataReference[] products =
+        [
+            AnalyzerHarness.Assembly("First", Header + "public static class First;\n" + LogType("PumpLog", "Motor started")),
+            AnalyzerHarness.Assembly("Second", Header + LogType(second, "Motor started") + LogType(other, "Tank filled")),
+        ];
+        const string check = "Containing(\"Motor started\", StringComparison.Ordinal)";
+        var source = InMethod("await Assert.That(collector).HasLogged()." + (advice is null ? check : "{|LOGA007:" + check + "|}") + ";")
+            .Replace(OptIn, firstOptedIn ? "[assembly: GenerateLogDefinitions(typeof(First))]\n" : string.Empty, StringComparison.Ordinal);
+
+        var diagnostics = await AnalyzerHarness.VerifyAsync(source, products, cancellationToken);
+
+        await Assert.That(diagnostics.SingleOrDefault()?.GetMessage(CultureInfo.InvariantCulture)?.Split(" with ")[^1]).IsEqualTo(advice);
+    }
+
+    /// <summary>The definition of a shared class that was generated from another build of the product is not named: its event is
+    /// not the one the product logs.</summary>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    public async Task Silent_SharedClassOfAnotherBuild(CancellationToken cancellationToken)
+    {
+        var older = AnalyzerHarness.Assembly("Shop", ShopSource
+            .Replace("InternalsVisibleTo(\"Snippet\")", "InternalsVisibleTo(\"Utilities\")", StringComparison.Ordinal)
+            .Replace("EventId = 1,", "EventId = 101,", StringComparison.Ordinal));
+        var source = InMethod("""
+            await Assert.That(collector).HasLogged().Containing("shipped", StringComparison.Ordinal);
+            await Assert.That(collector).HasLogged().{|LOGA007:Containing("packed", StringComparison.Ordinal)|};
+            """).Replace(OptIn, string.Empty, StringComparison.Ordinal);
+
+        await AnalyzerHarness.VerifyAsync(source, [SharedShop(), Utilities("Utilities", older)], cancellationToken);
+    }
+
+    /// <summary>The start of a product that names the project.</summary>
+    private const string Header = """
+        using Microsoft.Extensions.Logging;
+
+        [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Snippet")]
+
+
+        """;
+
+    /// <summary>Returns a type with one log method.</summary>
+    /// <param name="name">The type name.</param>
+    /// <param name="message">The message.</param>
+    /// <returns>The source.</returns>
+    private static string LogType(string name, string message) => $$"""
+        internal static class {{name}}
+        {
+            [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "{{message}}")]
+            internal static void Started(ILogger logger) { }
+        }
+
+        """;
 
     /// <summary>Returns the product, which names a test-utilities assembly too.</summary>
     /// <returns>The metadata reference.</returns>

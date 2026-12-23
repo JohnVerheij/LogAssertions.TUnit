@@ -70,6 +70,7 @@ internal sealed class LogDefinitionGeneratorTests
             internal static class GlobalLogLogDefinitions
             {
                 /// <summary>The definition of <c>event</c>.</summary>
+                [global::System.CodeDom.Compiler.GeneratedCodeAttribute("LogAssertions.Generator", "25a0a957")]
                 public static readonly global::LogAssertions.LogDefinition @event =
                     global::LogAssertions.LogDefinition.Create(
                         new global::Microsoft.Extensions.Logging.EventId(7, "event"),
@@ -110,6 +111,7 @@ internal sealed class LogDefinitionGeneratorTests
                 internal static class OrderLogLogDefinitions
                 {
                     /// <summary>The definition of <c>Nulls</c>.</summary>
+                    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("LogAssertions.Generator", "b51f21bc")]
                     public static readonly global::LogAssertions.LogDefinition Nulls =
                         global::LogAssertions.LogDefinition.Create(
                             new global::Microsoft.Extensions.Logging.EventId(9, "Nulls"),
@@ -118,6 +120,7 @@ internal sealed class LogDefinitionGeneratorTests
                             global::System.Array.Empty<string>());
 
                     /// <summary>The definition of <c>OutOfRange</c>.</summary>
+                    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("LogAssertions.Generator", "278a5e7d")]
                     public static readonly global::LogAssertions.LogDefinition OutOfRange =
                         global::LogAssertions.LogDefinition.Create(
                             new global::Microsoft.Extensions.Logging.EventId({{EventIdHash.Of("OutOfRange")}}, "OutOfRange"),
@@ -126,6 +129,7 @@ internal sealed class LogDefinitionGeneratorTests
                             global::System.Array.Empty<string>());
 
                     /// <summary>The definition of <c>Shipped</c>.</summary>
+                    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("LogAssertions.Generator", "fb762750")]
                     public static readonly global::LogAssertions.LogDefinition Shipped =
                         global::LogAssertions.LogDefinition.Create(
                             new global::Microsoft.Extensions.Logging.EventId(8, "Shipped"),

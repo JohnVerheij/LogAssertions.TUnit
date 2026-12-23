@@ -70,6 +70,28 @@ internal sealed class TextMatchCodeFixTests
             TextMatchAnalyzerTests.Shop,
             cancellationToken);
 
+    /// <summary>Another text check that compares by culture stays: under the culture of a test run it can fail where the
+    /// definition matches (a Turkish one does not take <c>I</c> for <c>i</c>).</summary>
+    /// <param name="comparison">The comparison.</param>
+    /// <param name="stays">Whether the other check stays.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("CurrentCulture", true)]
+    [Arguments("CurrentCultureIgnoreCase", true)]
+    [Arguments("InvariantCulture", true)]
+    [Arguments("InvariantCultureIgnoreCase", true)]
+    [Arguments("Ordinal", false)]
+    [Arguments("OrdinalIgnoreCase", false)]
+    public Task Fix_CheckByCulture_Stays(string comparison, bool stays, CancellationToken cancellationToken)
+    {
+        var other = ".Containing(\"Order \", StringComparison." + comparison + ")";
+        return AnalyzerHarness.VerifyFixAsync(
+            TextMatchAnalyzerTests.InMethod("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}" + other + ";"),
+            UsingsWithShop + TextMatchAnalyzerTests.InMethod("await Assert.That(collector).HasLogged().Matching(OrderLogLogDefinitions.Shipped)" + (stays ? other : string.Empty) + ";"),
+            TextMatchAnalyzerTests.Shop,
+            cancellationToken);
+    }
+
     /// <summary>Checks inside the lambdas of one statement are fixed together.</summary>
     /// <param name="cancellationToken">The test's token.</param>
     [Test]

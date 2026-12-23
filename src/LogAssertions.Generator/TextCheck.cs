@@ -26,6 +26,9 @@ internal sealed class TextCheck
     /// <summary>Whether the comparison ignores case.</summary>
     private readonly bool _ignoreCase;
 
+    /// <summary>Whether the comparison is ordinal, not one by culture.</summary>
+    private readonly bool _ordinal;
+
     /// <summary>Whether one of the texts is enough (<c>ContainingAny</c>).</summary>
     private readonly bool _any;
 
@@ -37,12 +40,14 @@ internal sealed class TextCheck
     /// <param name="name">The name of the method in the call.</param>
     /// <param name="texts">The texts.</param>
     /// <param name="ignoreCase">Whether the comparison ignores case.</param>
-    private TextCheck(IInvocationOperation call, SimpleNameSyntax name, ImmutableArray<string> texts, bool ignoreCase)
+    /// <param name="ordinal">Whether the comparison is ordinal.</param>
+    private TextCheck(IInvocationOperation call, SimpleNameSyntax name, ImmutableArray<string> texts, bool ignoreCase, bool ordinal)
     {
         Call = call;
         _name = name;
         _texts = texts;
         _ignoreCase = ignoreCase;
+        _ordinal = ordinal;
         _any = LogChain.Calls(call, "ContainingAny");
     }
 
@@ -58,13 +63,13 @@ internal sealed class TextCheck
     /// <c>receiver.Name(arguments)</c>, or a text or the comparison is not a constant.</returns>
     internal static TextCheck? Read(IInvocationOperation call) => Names.Contains(call.TargetMethod.Name) ? ReadTexts(call) : null;
 
-    /// <summary>Returns whether a call takes no record of a method: a <c>NotContaining</c> with a text that is in the
+    /// <summary>Returns whether a call takes no record of a method: an ordinal <c>NotContaining</c> with a text that is in the
     /// static text of its template.</summary>
     /// <param name="call">A call of a check.</param>
     /// <param name="template">The method.</param>
     /// <returns><see langword="true"/> when it takes none.</returns>
     internal static bool Excludes(IInvocationOperation call, TemplateDefinition template)
-        => LogChain.Calls(call, Opposite) && ReadTexts(call) is { } excluded && excluded.IsPassedBy(template);
+        => LogChain.Calls(call, Opposite) && ReadTexts(call) is { } excluded && excluded.IsSurelyPassedBy(template);
 
     /// <summary>Reads the texts and the comparison of a call.</summary>
     /// <param name="call">A call with the name of a text check, or of its opposite.</param>
@@ -79,9 +84,9 @@ internal sealed class TextCheck
 
         var (values, comparison) = Arguments(call);
         var texts = values.Select(static value => value.ConstantValue.Value).OfType<string>().ToImmutableArray();
-        // The values of StringComparison that ignore case are the odd ones.
+        // The values of StringComparison that ignore case are the odd ones, and the ordinal ones are the last two, 4 and 5.
         return comparison is { } kind && texts.Length > 0 && texts.Length == values.Length
-            ? new TextCheck(call, name, texts, ignoreCase: kind % 2 is 1)
+            ? new TextCheck(call, name, texts, ignoreCase: kind % 2 is 1, ordinal: kind > 3)
             : null;
     }
 
@@ -112,10 +117,16 @@ internal sealed class TextCheck
         return [.. templates.Where(IsPassedBy)];
     }
 
+    /// <summary>Returns whether every record of a method passes the check in every test run. That is not known for a check that
+    /// compares by culture: with a Turkish one, <c>"SHIPPED"</c> does not contain <c>"shipped"</c>, case ignored.</summary>
+    /// <param name="template">The method.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    internal bool IsSurelyPassedBy(TemplateDefinition template) => _ordinal && IsPassedBy(template);
+
     /// <summary>Returns whether every record of a method passes the check, by the static text of its template.</summary>
     /// <param name="template">The method.</param>
     /// <returns><see langword="true"/> when it does.</returns>
-    internal bool IsPassedBy(TemplateDefinition template)
+    private bool IsPassedBy(TemplateDefinition template)
         => _any
             ? _texts.Any(text => StaticText.Contains(template.StaticText, text, _ignoreCase))
             : _texts.All(text => StaticText.Contains(template.StaticText, text, _ignoreCase));

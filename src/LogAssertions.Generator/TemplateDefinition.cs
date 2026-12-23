@@ -7,15 +7,29 @@ namespace LogAssertions.Generator;
 /// generated definition of it, when there is one.</summary>
 internal sealed class TemplateDefinition
 {
+    /// <summary>The product assembly.</summary>
+    private readonly IAssemblySymbol _product;
+
+    /// <summary>The other product assemblies with a type whose generated class would have the same name.</summary>
+    private readonly ImmutableArray<IAssemblySymbol> _rivals;
+
     /// <summary>Initializes the definition.</summary>
     /// <param name="type">The definitions of the type that declares the method.</param>
     /// <param name="method">The method.</param>
     /// <param name="staticText">The static text of the template.</param>
     /// <param name="usable">Whether a check can match by the definition (see <see cref="Usable"/>).</param>
     /// <param name="generatedClass">The generated class with the definition, or <see langword="null"/>.</param>
+    /// <param name="rivals">The other product assemblies with a type whose generated class would have the same name.</param>
     internal TemplateDefinition(
-        TypeDefinitions type, MethodDefinition method, ImmutableArray<string> staticText, bool usable, INamedTypeSymbol? generatedClass)
+        TypeDefinitions type,
+        MethodDefinition method,
+        ImmutableArray<string> staticText,
+        bool usable,
+        INamedTypeSymbol? generatedClass,
+        ImmutableArray<IAssemblySymbol> rivals)
     {
+        _product = type.Product;
+        _rivals = rivals;
         MethodName = method.MethodName;
         Level = method.Level;
         Display = type.TypeDisplay + "." + method.MethodName;
@@ -54,4 +68,10 @@ internal sealed class TemplateDefinition
 
     /// <summary>The generated class with the definition, or <see langword="null"/> when there is none.</summary>
     internal INamedTypeSymbol? GeneratedClass { get; }
+
+    /// <summary>Returns whether a project can have this definition when it opts in the product assembly of another one too: not
+    /// when that assembly has a type whose generated class has the same name, as neither is generated then (LOGA003).</summary>
+    /// <param name="other">The other definition.</param>
+    /// <returns><see langword="true"/> when it can.</returns>
+    internal bool GoesWith(TemplateDefinition other) => !_rivals.Contains(other._product, SymbolEqualityComparer.Default);
 }

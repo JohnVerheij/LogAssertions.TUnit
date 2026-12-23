@@ -669,7 +669,9 @@ method that stays `private` match with `WithEventId(...)` or `WithEventName(...)
   test project uses those classes and generates only the ones that are not there. Info `LOGA006` at the attribute says
   which assembly they come from. A class there that lacks a definition of a method the test project sees does not serve,
   and as its name is taken, the test project gets `LOGA004`: name the utilities in the `[InternalsVisibleTo]` of the
-  product too, so both see the same methods.
+  product too, so both see the same methods. The same goes for a class with another definition of a method, from an
+  assembly that was built against another build of the product: build it again. The `All` list of a shared class has every
+  method that the utilities see, also one that the test project does not.
 - `LogContractRenderer.Render` takes generated definitions like captured ones.
 - Each generated class has an `All` list *(v0.18.0+)*: every definition of the class, sorted by method name (ordinal),
   so `LogContractRenderer.Render(OrderServiceLogDefinitions.All)` is the [contract](#pin-the-log-contract) of the whole
@@ -1210,14 +1212,15 @@ What the rule reports:
   for `ContainingAny`, every text is in the template of a method, and the fix names those methods.
 - **A text that one or two methods have.** A text that more methods share is a text check on purpose. Of two methods, a
   constant level filter in the same check (`AtLevel(LogLevel.Error)`) leaves out the one that logs at another level, and
-  `NotContaining("...")` the one whose template has that text.
+  an ordinal `NotContaining("...")` the one whose template has that text.
 - **Methods of the assemblies the project opts in** with `GenerateLogDefinitions`, of the referenced ones that name it in
   `[InternalsVisibleTo]`, and of the ones whose generated classes a referenced test-utilities assembly shares. For an
   assembly without the attribute the message asks for it, and the fix is there once the definitions are.
 
 A check gets one report, on the text that the fewest methods have. The fix also removes the other text checks of the same
-check when every record of the definition passes them. It is not offered when it would remove a comment or a directive:
-one between the parentheses, or in a text check that goes.
+check when every record of the definition passes them; one that compares by culture stays, as its result depends on the
+culture of the test run. The fix is not offered when it would remove a comment or a directive: one between the
+parentheses, or in a text check that goes.
 
 Left alone:
 
@@ -1230,6 +1233,8 @@ Left alone:
   `WithMessage`, `WithFilter`, `When`);
 - a chain that is stored in a variable, passed on, or returned by a method or a lambda: the rest of it is not in view. The
   lambdas of `AssertAllAsync` and `ThenAnyOrder` are read, one of `ThenAnyOrder` when it is a single chain;
+- a text with a brace (`"{ready}"`) of a template without a placeholder: a method without parameters logs the doubled
+  braces of its template (`{{ready}}`);
 - a method that gets no definition (`LOGA002`, `LOGA003`, `LOGA004`).
 
 The rule reads the templates, not the records of a test run, so a test can fail after the fix, for one of two reasons:

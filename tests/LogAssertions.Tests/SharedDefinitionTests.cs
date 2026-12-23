@@ -95,7 +95,8 @@ internal sealed class SharedDefinitionTests
 
     /// <summary>Verifies LOGA004, as for any taken name, where a class of the same name does not serve: it has no
     /// definition for a method only the test project sees; two references have the class, so its name is ambiguous; or a
-    /// class the generator did not write has the name, in an assembly that opts in nothing or in one that does.</summary>
+    /// class the generator did not write has the name, in an assembly that opts in nothing or in one that does, with other
+    /// fields or with fields that only look like definitions.</summary>
     /// <param name="scenario">What has the class.</param>
     /// <param name="cancellationToken">The test cancellation token.</param>
     [Test]
@@ -103,6 +104,7 @@ internal sealed class SharedDefinitionTests
     [Arguments("two classes")]
     [Arguments("a class of an assembly without the opt-in")]
     [Arguments("a class with other fields")]
+    [Arguments("a class with a field like a definition")]
     public async Task ClassThatDoesNotServeReportsLoga004Async(string scenario, CancellationToken cancellationToken)
     {
         const string ownClass = "namespace Shop {{ public static class OrderLogLogDefinitions {{ public static readonly {0} Shipped = null!; }} }}";
@@ -116,7 +118,14 @@ internal sealed class SharedDefinitionTests
             "two classes" => [GeneratorHarness.TestAssembly("Utilities", OptIn + Friend, product), GeneratorHarness.TestAssembly("More", OptIn + Friend, product)],
             "a class of an assembly without the opt-in" =>
                 [GeneratorHarness.Product("Library", string.Format(CultureInfo.InvariantCulture, ownClass, "LogAssertions.LogDefinition"))],
-            _ => [GeneratorHarness.TestAssembly("Utilities", OptIn + string.Format(CultureInfo.InvariantCulture, ownClass, "string"), product)],
+            "a class with other fields" => [GeneratorHarness.TestAssembly("Utilities", OptIn + string.Format(CultureInfo.InvariantCulture, ownClass, "string"), product)],
+            _ =>
+            [
+                GeneratorHarness.TestAssembly(
+                    "Utilities",
+                    OptIn + string.Format(CultureInfo.InvariantCulture, ownClass, "LogAssertions.LogDefinition").Replace("public static readonly", "[System.Obsolete(\"Not generated\")] public static readonly", StringComparison.Ordinal),
+                    product),
+            ],
         };
         var run = GeneratorHarness.Run(GeneratorHarness.Consumer(OptIn, [product, .. references]), cancellationToken);
 
@@ -124,6 +133,52 @@ internal sealed class SharedDefinitionTests
         await Assert.That(run.Sources).IsEmpty();
         await Assert.That(Messages(run)).IsEquivalentTo(
             ["LOGA004 The generated name 'Shop.OrderLogLogDefinitions' is already taken, so no log definitions are generated for 'Shop.OrderLog'"]);
+    }
+
+    /// <summary>Verifies the class of utilities that were built against another build of the product, with the same assembly
+    /// identity, does not serve when a method logs something else now: its definition would not match the records. LOGA004
+    /// says so. It serves when the method is the same.</summary>
+    /// <param name="attribute">The method's attribute in the build the utilities were built against.</param>
+    /// <param name="parameters">Its parameters there.</param>
+    /// <param name="serves">Whether the class serves.</param>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    [Test]
+    [Arguments("EventId = 1, Level = LogLevel.Information, Message = \"Shipped {Id}\"", "int id", true)]
+    [Arguments("EventId = 2, Level = LogLevel.Information, Message = \"Shipped {Id}\"", "int id", false)]
+    [Arguments("EventId = 1, EventName = \"Sent\", Level = LogLevel.Information, Message = \"Shipped {Id}\"", "int id", false)]
+    [Arguments("EventId = 1, Level = LogLevel.Warning, Message = \"Shipped {Id}\"", "int id", false)]
+    [Arguments("EventId = 1, Message = \"Shipped {Id}\"", "int id, LogLevel level", false)]
+    [Arguments("EventId = 1, Level = LogLevel.Information, Message = \"Sent {Id}\"", "int id", false)]
+    [Arguments("EventId = 1, Level = LogLevel.Information, Message = \"Shipped {Id}\"", "int id, int count", false)]
+    public async Task ClassOfAnotherBuildServesOnlyTheSameMethodAsync(string attribute, string parameters, bool serves, CancellationToken cancellationToken)
+    {
+        var utilities = GeneratorHarness.TestAssembly("Utilities", OptIn + Friend, Build(attribute, parameters));
+        var run = GeneratorHarness.Run(
+            GeneratorHarness.Consumer(OptIn, Build("EventId = 1, Level = LogLevel.Information, Message = \"Shipped {Id}\"", "int id"), utilities), cancellationToken);
+
+        await Assert.That(run.Errors).IsEmpty();
+        await Assert.That(run.Sources).IsEmpty();
+        await Assert.That(run.Diagnostics.Single().Id).IsEqualTo(serves ? "LOGA006" : "LOGA004");
+
+        static MetadataReference Build(string attribute, string parameters) => GeneratorHarness.Product(
+            "Shop",
+            "using Microsoft.Extensions.Logging; namespace Shop { public static class OrderLog { [LoggerMessage(" + attribute
+                + ")] public static void Shipped(ILogger logger, " + parameters + ") { } } }");
+    }
+
+    /// <summary>Verifies the class serves when the utilities generated it for the same type in another assembly, such as one
+    /// that has moved: its definitions match the records all the same.</summary>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    [Test]
+    public async Task ClassOfTheSameTypeInAnotherAssemblyServesAsync(CancellationToken cancellationToken)
+    {
+        var utilities = GeneratorHarness.TestAssembly("Utilities", OptIn + Friend, Product("Shop.Old"));
+        var run = GeneratorHarness.Run(GeneratorHarness.Consumer(OptIn, Product("Shop"), utilities), cancellationToken);
+
+        await Assert.That(run.Errors).IsEmpty();
+        await Assert.That(run.Sources).IsEmpty();
+        await Assert.That(Messages(run)).IsEquivalentTo(
+            ["LOGA006 Assembly 'Utilities' already generates the log definitions of every type of assembly 'Shop', so this project uses those and generates none of its own for them"]);
     }
 
     /// <summary>Compiles a product with a public type and an internal one, each with a log method.</summary>

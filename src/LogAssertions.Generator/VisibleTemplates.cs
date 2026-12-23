@@ -24,20 +24,22 @@ internal static class VisibleTemplates
         var optedIn = OptedInBy(compilation.Assembly).ToList();
         var friends = compilation.SourceModule.ReferencedAssemblySymbols.Where(assembly => assembly.GivesAccessTo(compilation.Assembly)).ToList();
 
+        // The generator reports the diagnostics of this scan at the opt-in attribute.
+        var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
+        var types = optedIn.Concat(friends).Concat(friends.SelectMany(OptedInBy)).Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default)
+            .SelectMany(assembly => DefinitionScanner.TypesOf(compilation, assembly, location: null, diagnostics, cancellationToken));
+
         var templates = ImmutableArray.CreateBuilder<TemplateDefinition>();
-        foreach (var assembly in optedIn.Concat(friends).Concat(friends.SelectMany(OptedInBy)).Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default))
+        foreach (var sameClass in types.GroupBy(static type => GeneratedNames.Qualified(type.PlainNamespace, type.ClassName), StringComparer.Ordinal))
         {
-            // The generator reports the diagnostics of this scan at the opt-in attribute.
-            var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
-            var types = DefinitionScanner.TypesOf(compilation, assembly, location: null, diagnostics, cancellationToken);
-            foreach (var sameClass in types.GroupBy(static type => GeneratedNames.Qualified(type.PlainNamespace, type.ClassName), StringComparer.Ordinal))
+            // Two types that would generate the same class get none (LOGA003): an opt-in does not help two of one assembly, nor
+            // do two opt-ins one of each.
+            var products = sameClass.Where(static type => type.Methods.Length > 0).Select(static type => type.Product).ToList();
+            foreach (var type in sameClass)
             {
-                // Two types that would generate the same class get none (LOGA003), so an opt-in does not help them.
-                var canOptIn = !optedIn.Contains(assembly, SymbolEqualityComparer.Default) && !sameClass.Skip(1).Any();
-                foreach (var type in sameClass)
-                {
-                    Add(templates, compilation, type, canOptIn);
-                }
+                var rivals = products.Where(product => !SymbolEqualityComparer.Default.Equals(product, type.Product)).ToImmutableArray();
+                var canOptIn = !optedIn.Contains(type.Product, SymbolEqualityComparer.Default) && products.Count - rivals.Length is 1;
+                Add(templates, compilation, type, canOptIn, rivals);
             }
         }
 
@@ -55,19 +57,25 @@ internal static class VisibleTemplates
     /// <param name="type">The definitions of the type.</param>
     /// <param name="canOptIn">Whether an opt-in the project does not have yet would generate the class of the type, when its
     /// name is free.</param>
-    private static void Add(ImmutableArray<TemplateDefinition>.Builder templates, Compilation compilation, TypeDefinitions type, bool canOptIn)
+    /// <param name="rivals">The other product assemblies with a type that would generate a class of the same name.</param>
+    private static void Add(
+        ImmutableArray<TemplateDefinition>.Builder templates,
+        Compilation compilation,
+        TypeDefinitions type,
+        bool canOptIn,
+        ImmutableArray<IAssemblySymbol> rivals)
     {
         var generatedClass = GeneratedClass.Of(compilation, type);
         var canGenerate = canOptIn && !DefinitionScanner.IsTaken(compilation, GeneratedNames.Qualified(type.PlainNamespace, type.ClassName));
         foreach (var method in type.Methods)
         {
-            var hasDefinition = generatedClass is not null && GeneratedClass.HasDefinition(generatedClass, method.MethodName);
-            Add(templates, type, method, usable: hasDefinition || canGenerate, hasDefinition ? generatedClass : null);
+            var hasDefinition = generatedClass is not null && GeneratedClass.HasDefinition(generatedClass, type, method);
+            Add(templates, type, method, usable: hasDefinition || canGenerate, hasDefinition ? generatedClass : null, rivals);
         }
 
         foreach (var method in type.LeftOut)
         {
-            Add(templates, type, method, usable: false, generatedClass: null);
+            Add(templates, type, method, usable: false, generatedClass: null, rivals);
         }
     }
 
@@ -77,10 +85,16 @@ internal static class VisibleTemplates
     /// <param name="method">The method.</param>
     /// <param name="usable">Whether a check can match by its definition.</param>
     /// <param name="generatedClass">The generated class with its definition, or <see langword="null"/>.</param>
+    /// <param name="rivals">The other product assemblies with a type that would generate a class of the same name.</param>
     private static void Add(
-        ImmutableArray<TemplateDefinition>.Builder templates, TypeDefinitions type, MethodDefinition method, bool usable, INamedTypeSymbol? generatedClass)
+        ImmutableArray<TemplateDefinition>.Builder templates,
+        TypeDefinitions type,
+        MethodDefinition method,
+        bool usable,
+        INamedTypeSymbol? generatedClass,
+        ImmutableArray<IAssemblySymbol> rivals)
     {
         if (method.Template is { } template)
-            templates.Add(new TemplateDefinition(type, method, StaticText.Of(template), usable, generatedClass));
+            templates.Add(new TemplateDefinition(type, method, StaticText.Of(template), usable, generatedClass, rivals));
     }
 }
