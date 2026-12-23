@@ -671,7 +671,9 @@ method that stays `private` match with `WithEventId(...)` or `WithEventName(...)
   no fewer and no more, so its `All` list is the same too. Another class of that name does not serve, and as the name is
   taken, the test project gets `LOGA004`. When the two projects see different methods, name both in the
   `[InternalsVisibleTo]` of the product; when the utilities were built against another build of the product, build them
-  again. The class of a type that the product no longer has is not checked.
+  again. Keep the attribute in the test project, also when every class comes from the utilities: without it, no build of
+  the test project checks that they still match the product. The class of a type that the product no longer has is not
+  checked.
 - `LogContractRenderer.Render` takes generated definitions like captured ones.
 - Each generated class has an `All` list *(v0.18.0+)*: every definition of the class, sorted by method name (ordinal),
   so `LogContractRenderer.Render(OrderServiceLogDefinitions.All)` is the [contract](#pin-the-log-contract) of the whole

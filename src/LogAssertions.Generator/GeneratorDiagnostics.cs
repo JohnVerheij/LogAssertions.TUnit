@@ -71,7 +71,7 @@ internal static class GeneratorDiagnostics
         category: Category,
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "A test-utilities assembly that opts in the same product assembly, and names this project in its InternalsVisibleTo, shares the classes the generator wrote for it. Use them as if they were generated here. When it has them for every type, the GenerateLogDefinitions attribute for that product assembly can go from this project.");
+        description: "A test-utilities assembly that opts in the same product assembly, and names this project in its InternalsVisibleTo, shares the classes the generator wrote for it. Use them as if they were generated here. Keep the GenerateLogDefinitions attribute in this project, also when they are there for every type: with it, each build checks that they still match the product, and reports LOGA004 for a class that does not.");
 
     /// <summary>A text check that needs a match, on a text in the template of one or two <c>[LoggerMessage]</c>
     /// methods.</summary>
