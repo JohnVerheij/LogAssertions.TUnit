@@ -672,8 +672,9 @@ method that stays `private` match with `WithEventId(...)` or `WithEventName(...)
   taken, the test project gets `LOGA004`. When the two projects see different methods, name both in the
   `[InternalsVisibleTo]` of the product; when the utilities were built against another build of the product, build them
   again. Keep the attribute in the test project, also when every class comes from the utilities: without it, no build of
-  the test project checks that they still match the product. The class of a type that the product no longer has is not
-  checked.
+  the test project checks that they still match the product. With it, each build checks the class of every type whose log
+  methods the test project sees. A class whose type is gone from the product, or has no such method any more, is not
+  checked: it stays in use until the utilities are built again.
 - `LogContractRenderer.Render` takes generated definitions like captured ones.
 - Each generated class has an `All` list *(v0.18.0+)*: every definition of the class, sorted by method name (ordinal),
   so `LogContractRenderer.Render(OrderServiceLogDefinitions.All)` is the [contract](#pin-the-log-contract) of the whole
@@ -1217,7 +1218,9 @@ What the rule reports:
   a `NotContaining("...")` by `Ordinal` or `OrdinalIgnoreCase` the one whose template has that text.
 - **Methods of the assemblies the project opts in** with `GenerateLogDefinitions`, of the referenced ones that name it in
   `[InternalsVisibleTo]`, and of the ones whose generated classes a referenced test-utilities assembly shares. For an
-  assembly without the attribute the message asks for it, and the fix is there once the definitions are.
+  assembly without definitions the message asks for the attribute, and the fix is there once the definitions are. The
+  fix can use a shared class without the attribute, but then no build of this project checks that the class still matches
+  the product: add the attribute here too ([details](#generated-definitions-v0170)).
 
 A check gets one report, on the text that the fewest methods have. The fix also removes the other text checks of the same
 check when every record of the definition passes them. It is not offered when it would remove a comment or a directive:
