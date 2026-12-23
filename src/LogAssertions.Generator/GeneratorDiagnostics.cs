@@ -2,9 +2,13 @@ using Microsoft.CodeAnalysis;
 
 namespace LogAssertions.Generator;
 
-/// <summary>The diagnostics the generator reports. Their IDs are listed in AnalyzerReleases.Shipped.md.</summary>
+/// <summary>The diagnostics the generator and the analyzers report. Their IDs are listed in AnalyzerReleases.Shipped.md and
+/// AnalyzerReleases.Unshipped.md.</summary>
 internal static class GeneratorDiagnostics
 {
+    /// <summary>The ID of <see cref="TextMatch"/>, which its code fix names.</summary>
+    internal const string TextMatchId = "LOGA007";
+
     /// <summary>The category of every diagnostic.</summary>
     private const string Category = "LogAssertions";
 
@@ -12,11 +16,11 @@ internal static class GeneratorDiagnostics
     internal static readonly DiagnosticDescriptor NoVisibleMethods = new(
         id: "LOGA001",
         title: "No [LoggerMessage] method is visible",
-        messageFormat: "No [LoggerMessage] method of assembly '{0}' is visible to this project, so no log definitions are generated for it",
+        messageFormat: "No [LoggerMessage] method of assembly '{0}' is visible to this project, so no log definitions are generated for it: make the methods internal and name this project in InternalsVisibleTo, or match the records of a private one with WithEventId",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A test project compiles against the reference assembly of the product, which has no private members. Make the log methods internal and name this project in the product assembly's InternalsVisibleTo.");
+        description: "A test project compiles against the reference assembly of the product, which has no private members. Make the log methods internal and name this project in the product assembly's InternalsVisibleTo. The records of a method that stays private carry its event ID and its name, so WithEventId and WithEventName match them without a definition.");
 
     /// <summary>A type has two <c>[LoggerMessage]</c> methods with the same name.</summary>
     internal static readonly DiagnosticDescriptor DuplicateMethodName = new(
@@ -58,4 +62,26 @@ internal static class GeneratorDiagnostics
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "Two opted-in assemblies have a type of the same name in the same namespace, or two names join to the same generated class name.");
+
+    /// <summary>A referenced test assembly already has the generated classes of an opted-in product assembly.</summary>
+    internal static readonly DiagnosticDescriptor SharedClasses = new(
+        id: "LOGA006",
+        title: "A referenced assembly already has the log definitions",
+        messageFormat: "Assembly '{0}' already generates the log definitions of {1} of assembly '{2}', so this project uses those and generates none of its own for them",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        description: "A test-utilities assembly that opts in the same product assembly, and names this project in its InternalsVisibleTo, shares the classes the generator wrote for it. Use them as if they were generated here. When it has them for every type, the GenerateLogDefinitions attribute for that product assembly can go from this project.");
+
+    /// <summary>A text check that needs a match, on a text in the template of one or two <c>[LoggerMessage]</c>
+    /// methods.</summary>
+    internal static readonly DiagnosticDescriptor TextMatch = new(
+        id: TextMatchId,
+        title: "A text check that a log definition covers",
+        messageFormat: "The text is in the message template of {0}: match the definition with {1}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        description: "A text check fails when the line is reworded, and passes on any other line with the text. Matching the definition takes the records of that [LoggerMessage] method, whatever their text. The rule is silent on HasNotLogged and on counts that admit zero, on a text that three or more templates share, on one code name such as GetOrderStatus, which a line often has from a value, and on a text no visible template has in one piece.",
+        helpLinkUri: "https://logassertions.dev/#loga007");
 }

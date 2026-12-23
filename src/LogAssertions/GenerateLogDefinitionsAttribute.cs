@@ -25,7 +25,12 @@ namespace LogAssertions;
 /// The generator reads the attributes from the assembly's metadata, so it sees the methods the test project can see:
 /// public and protected ones, and internal ones when the product assembly names the test project in
 /// <c>InternalsVisibleTo</c>. A private method is not in the reference assembly a test project compiles against; make it
-/// internal. Its warnings (<c>LOGA001</c> to <c>LOGA004</c>) are reported at this attribute.
+/// internal. Its diagnostics (<c>LOGA001</c> to <c>LOGA006</c>) are reported at this attribute.
+/// </para>
+/// <para>
+/// When a referenced test assembly opts in the same product assembly and names the test project in its
+/// <c>InternalsVisibleTo</c>, the test project uses the classes generated there and generates only the ones that are not
+/// there (<c>LOGA006</c>, an info, says so).
 /// </para>
 /// </remarks>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]

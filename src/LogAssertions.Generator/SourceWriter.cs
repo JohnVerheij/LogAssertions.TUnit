@@ -126,7 +126,7 @@ internal static class SourceWriter
     /// <summary>Writes a name as a C# identifier, escaping a keyword with <c>@</c>.</summary>
     /// <param name="name">The name.</param>
     /// <returns>The identifier.</returns>
-    private static string Identifier(string name)
+    internal static string Identifier(string name)
         => SyntaxFacts.GetKeywordKind(name) is SyntaxKind.None ? name : "@" + name;
 
     /// <summary>Escapes text for an XML documentation comment.</summary>

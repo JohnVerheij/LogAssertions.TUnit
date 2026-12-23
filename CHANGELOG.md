@@ -15,6 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`HasLogged().Containing("shipped to", StringComparison.Ordinal)`** on the text of a log method gets a suggestion, the analyzer rule `LOGA007` (info), to match the method's generated definition instead, and a code fix that writes it: `HasLogged().Matching(OrderServiceLogDefinitions.LogOrderShipped)`, or `MatchingAny(first, second)` when two methods have the text, with the using directive where the file needs one. It reports `Containing`, `ContainingAll` and `ContainingAny` in a check that needs a match (`HasLogged()` and its shorthands, `WillLog(...)`, each step of `HasLoggedSequence()`), on a constant text that is in the message template of one or two `[LoggerMessage]` methods the project sees. It leaves alone `HasNotLogged()` and every count that admits zero, a text that three or more methods share, and one code name such as `"GetOrderStatus"`, which a line often has from a value. The IDE shows it as a suggestion and it is not in build output; a `dotnet_analyzer_diagnostic.severity = warning` line makes it a warning, so a project with that line and `TreatWarningsAsErrors` fails on it until it is fixed or set back in `.editorconfig` (`dotnet_diagnostic.LOGA007.severity = suggestion`).
+- **`[assembly: GenerateLogDefinitions(typeof(OrderService))]`** in a test project that references a test-utilities assembly with the same attribute uses the classes generated there, when the utilities name the test project in `[InternalsVisibleTo]`, and generates only the ones that are not there. Info `LOGA006` at the attribute says which assembly they come from. Before, each such class gave warning `LOGA004`. A class there that lacks a definition of a method the test project sees still does.
+
+### Changed
+
+- **Generator warning `LOGA001`** says what to do about a method that stays `private`: match its records with `WithEventId`.
+- **The file names of the generated classes** have a hash of the namespace instead of the namespace (`OrderLogLogDefinitions.338709ac.g.cs`, before `Shop.Orders.OrderLogLogDefinitions.g.cs`), so that with `EmitCompilerGeneratedFiles` a long namespace no longer makes a path longer than the 260 characters many Windows tools take. The classes and their namespaces are the same.
+- **README: Analyzers** describes `LOGA007`, what it leaves alone, when to undo its fix, and how to change its severity in `.editorconfig`.
+- **README: Generated definitions** says first which methods the generator sees, and names the namespace of the generated classes and the order of `All`.
+- **README:** the section on loggers that keep nothing says why a factory in a `static readonly` field is not disposed in `[After(Class)]` when a tool runs the tests more than once in one process.
+
 ### Fixed
 
 - **Failure messages and dumps** threw the exception of a scope's own code, such as its enumerator or its `ToString()`, instead of reporting the failure when a listed record had such a scope. The scope line now names the type and the exception: `scope: QueryScope (not readable: NotSupportedException)`.

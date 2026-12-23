@@ -33,6 +33,19 @@ internal static class GeneratorHarness
     internal static MetadataReference Product(string assemblyName, string source)
         => Product(assemblyName, source, PlatformReferences);
 
+    /// <summary>Compiles a test assembly, runs the generator on it, and returns it as metadata with the generated classes:
+    /// what a test project sees of a test-utilities project it references.</summary>
+    /// <param name="assemblyName">The assembly name.</param>
+    /// <param name="source">The source, with the opt-in attributes.</param>
+    /// <param name="products">The product references.</param>
+    /// <returns>The metadata reference.</returns>
+    internal static MetadataReference TestAssembly(string assemblyName, string source, params MetadataReference[] products)
+    {
+        CSharpGeneratorDriver.Create(new LogDefinitionGenerator())
+            .RunGeneratorsAndUpdateCompilation(Consumer(source, products).WithAssemblyName(assemblyName), out var output, out _);
+        return Emit(output);
+    }
+
     /// <summary>Compiles a stand-in for Microsoft.Extensions.Logging.Abstractions with the given major assembly version:
     /// the logger, the level, and the <c>[LoggerMessage]</c> attribute.</summary>
     /// <param name="major">The major version, such as 7.</param>
@@ -116,6 +129,14 @@ internal static class GeneratorHarness
             [CSharpSyntaxTree.ParseText(source)],
             references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        return Emit(compilation);
+    }
+
+    /// <summary>Emits a compilation and returns it as metadata.</summary>
+    /// <param name="compilation">The compilation.</param>
+    /// <returns>The metadata reference.</returns>
+    private static PortableExecutableReference Emit(Compilation compilation)
+    {
         using var image = new MemoryStream();
         var emit = compilation.Emit(image);
         if (!emit.Success)
