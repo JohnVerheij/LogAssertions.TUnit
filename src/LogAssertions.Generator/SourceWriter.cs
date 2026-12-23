@@ -44,7 +44,7 @@ internal static class SourceWriter
             if (i > 0)
                 sb.Append('\n');
 
-            WriteField(sb, indent + "    ", type.Methods[i], type.RecordsShareKeys);
+            WriteField(sb, indent + "    ", type, type.Methods[i]);
         }
 
         if (type.ListsAll)
@@ -63,12 +63,13 @@ internal static class SourceWriter
     /// <summary>Writes the field of one definition.</summary>
     /// <param name="sb">The source being written.</param>
     /// <param name="indent">The indentation of the field.</param>
-    /// <param name="method">The definition.</param>
-    /// <param name="recordsShareKeys">Whether every record of the definition carries the same keys; when not, the
+    /// <param name="type">The definitions of the type. When the records of one of them can carry different keys, the
     /// definition is created with <c>recordsShareKeys: false</c>.</param>
-    private static void WriteField(StringBuilder sb, string indent, MethodDefinition method, bool recordsShareKeys)
+    /// <param name="method">The definition.</param>
+    private static void WriteField(StringBuilder sb, string indent, TypeDefinitions type, MethodDefinition method)
     {
         sb.Append(indent).Append("/// <summary>The definition of <c>").Append(Xml(method.MethodName)).Append("</c>.</summary>\n")
+            .Append(indent).Append(DefinitionVersion.Attribute(type, method)).Append('\n')
             .Append(indent).Append(System.Array.IndexOf(ObjectMembers, method.MethodName) >= 0 ? "public static new readonly " : "public static readonly ")
             .Append("global::LogAssertions.LogDefinition ").Append(Identifier(method.MethodName)).Append(" =\n")
             .Append(indent).Append("    global::LogAssertions.LogDefinition.Create(\n")
@@ -77,7 +78,7 @@ internal static class SourceWriter
             .Append(indent).Append("        ").Append(Level(method.Level)).Append(",\n")
             .Append(indent).Append("        ").Append(method.Template is null ? "null" : Literal(method.Template)).Append(",\n")
             .Append(indent).Append("        ").Append(Names(method.PlaceholderNames))
-            .Append(recordsShareKeys ? ");\n" : ",\n" + indent + "        false);\n");
+            .Append(type.RecordsShareKeys ? ");\n" : ",\n" + indent + "        false);\n");
     }
 
     /// <summary>Writes the <c>All</c> list: every definition of the class, in field order. A class is written only when
@@ -126,7 +127,7 @@ internal static class SourceWriter
     /// <summary>Writes a name as a C# identifier, escaping a keyword with <c>@</c>.</summary>
     /// <param name="name">The name.</param>
     /// <returns>The identifier.</returns>
-    private static string Identifier(string name)
+    internal static string Identifier(string name)
         => SyntaxFacts.GetKeywordKind(name) is SyntaxKind.None ? name : "@" + name;
 
     /// <summary>Escapes text for an XML documentation comment.</summary>

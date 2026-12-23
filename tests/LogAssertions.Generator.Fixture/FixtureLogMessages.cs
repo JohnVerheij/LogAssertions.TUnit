@@ -50,6 +50,11 @@ internal static partial class FixtureLogMessages
     [LoggerMessage(EventId = 1006, Level = LogLevel.Trace, Message = "Plain text")]
     internal static partial void NoPlaceholders(ILogger logger);
 
+    /// <summary>Escaped braces and no parameter: <c>LoggerMessage.Define</c> then writes the text as it is, with its
+    /// doubled braces.</summary>
+    [LoggerMessage(EventId = 1031, Level = LogLevel.Information, Message = "Worker {{ready}} now")]
+    internal static partial void EscapedBracesOnly(ILogger logger);
+
     /// <summary>A format, an alignment, and escaped braces.</summary>
     [LoggerMessage(EventId = 1007, Level = LogLevel.Information, Message = "{{literal}} {Amount:N2} {Name,10}")]
     internal static partial void FormatAlignmentAndEscapes(ILogger logger, decimal amount, string name);
@@ -86,6 +91,10 @@ internal static partial class FixtureLogMessages
     /// <summary>A parameter the template does not use, next to one it uses.</summary>
     [LoggerMessage(EventId = 1013, Level = LogLevel.Information, Message = "Extra {Used}")]
     internal static partial void UnusedParameter(ILogger logger, int used, int unused);
+
+    /// <summary>Escaped braces and only a parameter the template does not use.</summary>
+    [LoggerMessage(EventId = 1032, Level = LogLevel.Information, Message = "Worker {{busy}} now")]
+    internal static partial void EscapedBracesUnusedParameter(ILogger logger, int unused);
 
     /// <summary>No message, with a parameter.</summary>
     [LoggerMessage(EventId = 1014, Level = LogLevel.Information)]

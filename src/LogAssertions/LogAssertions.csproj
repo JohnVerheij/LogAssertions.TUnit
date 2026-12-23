@@ -81,22 +81,24 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The source generator behind [assembly: GenerateLogDefinitions] ships in this package under analyzers/dotnet/cs,
-         where the compiler of every consuming project loads it. The family's package analyzer rejects a project
-         reference to a Roslyn component (dpfa Proj1300), so pack takes the built file by path; the target below builds
-         it first. -->
+    <!-- The source generator behind [assembly: GenerateLogDefinitions], the analyzer in the same DLL and its code fix ship
+         in this package under analyzers/dotnet/cs, where the compiler and the IDE of every consuming project load them. The
+         code fix has a DLL of its own, as the command-line compiler has no workspace assemblies to load it with. The
+         family's package analyzer rejects a project reference to a Roslyn component (dpfa Proj1300), so pack takes the
+         built files by path; the target below builds them first. -->
     <None Include="../LogAssertions.Generator/bin/$(Configuration)/netstandard2.0/LogAssertions.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    <None Include="../LogAssertions.CodeFixes/bin/$(Configuration)/netstandard2.0/LogAssertions.CodeFixes.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
   </ItemGroup>
 
-  <!-- A pack that builds (dotnet pack without no-build, a solution-level pack too) restores and builds the generator before
-       it collects the package files, so the DLL it packs is current and present on a clean tree. The restore comes first,
-       in an evaluation of its own (the session property is what restore itself sets): a pack of this project alone
-       restores only this project, as the generator is not a project reference. A no-build pack, as in CI after the
-       solution build, takes the built file. The global properties of this project pass on, so a solution build reuses
-       its own build of the generator. -->
-  <Target Name="BuildLogDefinitionGenerator" BeforeTargets="GenerateNuspec" Condition="'$(NoBuild)' != 'true'">
-    <MSBuild Projects="../LogAssertions.Generator/LogAssertions.Generator.csproj" Targets="Restore" Properties="MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
-    <MSBuild Projects="../LogAssertions.Generator/LogAssertions.Generator.csproj" Targets="Build" />
+  <!-- A pack that builds (dotnet pack without no-build, a solution-level pack too) restores and builds the code fix, and
+       with it the generator it references, before it collects the package files, so the DLLs it packs are current and
+       present on a clean tree. The restore comes first, in an evaluation of its own (the session property is what restore
+       itself sets): a pack of this project alone restores only this project, as the code fix is not a project reference. A
+       no-build pack, as in CI after the solution build, takes the built files. The global properties of this project pass
+       on, so a solution build reuses its own builds of both. -->
+  <Target Name="BuildRoslynComponents" BeforeTargets="GenerateNuspec" Condition="'$(NoBuild)' != 'true'">
+    <MSBuild Projects="../LogAssertions.CodeFixes/LogAssertions.CodeFixes.csproj" Targets="Restore" Properties="MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="../LogAssertions.CodeFixes/LogAssertions.CodeFixes.csproj" Targets="Build" />
   </Target>
 
   <ItemGroup>

@@ -24,12 +24,21 @@ internal static class EventIdHash
     /// <returns>The event ID.</returns>
     internal static int Of(string eventName)
     {
+        var hash = Bits(eventName);
+        return hash == int.MinValue ? 0 : Math.Abs(hash);
+    }
+
+    /// <summary>Computes the 32 bits of the hash the event ID is made of: FNV-1a over the UTF-16 code units.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The hash.</returns>
+    internal static int Bits(string text)
+    {
         var hash = OffsetBasis;
-        foreach (var c in eventName)
+        foreach (var c in text)
         {
             hash = unchecked((c ^ hash) * Prime);
         }
 
-        return hash == int.MinValue ? 0 : Math.Abs(hash);
+        return hash;
     }
 }

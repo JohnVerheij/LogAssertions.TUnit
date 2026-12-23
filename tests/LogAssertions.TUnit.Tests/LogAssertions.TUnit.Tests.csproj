@@ -16,7 +16,9 @@
          intentionally absent: snapshot tests live in tests/LogAssertions.TUnit.SnapshotTests
          (Verify.props forces Deterministic=false, which on Linux runners breaks
          Microsoft.CodeCoverage's instrumentation pipeline and produces an empty
-         cobertura report). -->
+         cobertura report). The analyzer tests compile snippets with Roslyn, run the analyzer on them and apply the code
+         fix in a workspace. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
@@ -24,6 +26,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The tests drive the generator, the analyzer and the code fix directly. -->
+    <ProjectReference Include="../../src/LogAssertions.CodeFixes/LogAssertions.CodeFixes.csproj" />
+    <ProjectReference Include="../../src/LogAssertions.Generator/LogAssertions.Generator.csproj" />
     <ProjectReference Include="../../src/LogAssertions.TUnit/LogAssertions.TUnit.csproj" />
   </ItemGroup>
 

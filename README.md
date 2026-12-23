@@ -59,6 +59,7 @@ A TUnit-native fluent log-assertion DSL on top of `Microsoft.Extensions.Logging.
 - [Non-asserting inspection](#non-asserting-inspection)
   - [Dump verbosity (v0.4.0+)](#dump-verbosity-v040)
 - [Failure diagnostics](#failure-diagnostics)
+- [Analyzers](#analyzers)
 - [Cookbook: common patterns](#cookbook-common-patterns)
 - [Troubleshooting](#troubleshooting)
 - [Design notes](#design-notes)
@@ -230,7 +231,7 @@ See the [Cookbook](#cookbook-common-patterns) for the patterns this replaces in 
 | multi-step "warn then debug then reconnected" via several asserts | `.HasLoggedSequence().Then(...).Then(...)` |
 | any of the above pinning a specific `[LoggerMessage]` definition | `.Matching(definition)` *(v0.11.0+; see [typed definition filters](#typed-definition-filters-matching-matchingcall-v0110))* |
 
-`.WithMessageTemplate` matches the original `[LoggerMessage]` template rather than the rendered values, so it survives a value change while still pinning intent. The structured matchers also keep the failure diagnostics: a `.WithProperty` miss lists the structured state actually captured, not just "substring not found". From v0.11.0, `.Matching(LogDefinition)` goes one step further: it references the definition itself, so the assertion holds no message text to keep in sync, and a renamed definition (or a change to its signature) breaks the capture at compile time.
+`.WithMessageTemplate` matches the original `[LoggerMessage]` template rather than the rendered values, so it survives a value change while still pinning intent. The structured matchers also keep the failure diagnostics: a `.WithProperty` miss lists the structured state actually captured, not just "substring not found". From v0.11.0, `.Matching(LogDefinition)` goes one step further: it references the definition itself, so the assertion holds no message text to keep in sync, and a renamed definition (or a change to its signature) breaks the capture at compile time. The rule [`LOGA007`](#loga007) *(v0.20.0+)* finds the text checks that a definition covers, and its code fix rewrites them.
 
 ---
 
@@ -621,6 +622,16 @@ await Assert.That(collector).HasLogged().Matching(OrderServiceLogDefinitions.Log
 await Assert.That(collector).HasNotLogged().Matching(OrderServiceLogDefinitions.LogOrderShipped);
 ```
 
+**Make the log methods visible to the test project first.** The generator sees what the test project sees: `public` and
+`protected` methods, and `internal` ones when the product names the test project in `[InternalsVisibleTo]`. A `private`
+method is not in the reference assembly a test project compiles against, so it gets no definition; an assembly with no
+visible `[LoggerMessage]` method at all gives warning `LOGA001`. Where a public method wraps the `[LoggerMessage]` method
+(`LogOrderShipped` calls `LogOrderShippedCore`), the one with the attribute is the one to make `internal`. Move the log
+methods of a generic type to a non-generic class (see
+[Where your `[LoggerMessage]` definitions must live](#where-your-loggermessage-definitions-must-live)). The records of a
+method that stays `private` match with `WithEventId(...)` or `WithEventName(...)`.
+
+- The class is in the namespace of its type: a test file with a using directive for the type needs no other one.
 - It reads the attributes at compile time and writes each definition as literals: no capture call, no throwaway
   arguments, no reflection. A renamed method breaks the test at compile time, like a renamed capture call.
 - A generated definition carries the identity the method's records carry, whichever of Microsoft's two logging
@@ -645,10 +656,7 @@ await Assert.That(collector).HasNotLogged().Matching(OrderServiceLogDefinitions.
   `@` name, which a compiled assembly does not record. Matching is not affected; only `PlaceholderNames` and the
   contract line are, and a generated definition of a Microsoft.Extensions.Telemetry product is not checked for its
   `WithProperty` keys *(v0.18.0+)*.
-- The test project sees `public` and `protected` methods, and `internal` ones when the product names it in
-  `[InternalsVisibleTo]`. A `private` method is not in the reference assembly a test project compiles against: make it
-  `internal`. A test project that opts in its own assembly sees all of its own methods. When an assembly has no
-  `[LoggerMessage]` method the test project can see, the generator reports warning `LOGA001`.
+- A test project that opts in its own assembly sees all of its own methods, `private` ones too.
 - A nested type joins the names with `_` (`Outer_InnerLogDefinitions`); a generic type adds `_` and its number of type
   parameters (`Repository_1LogDefinitions`). Two methods of one type with the same name get no definition (warning
   `LOGA002`), neither do two types that would generate the same class (warning `LOGA003`), nor a type whose generated
@@ -656,10 +664,22 @@ await Assert.That(collector).HasNotLogged().Matching(OrderServiceLogDefinitions.
   the name of a type the test project sees, or a method named like the generated class (warning `LOGA004`). The warnings are reported at the
   `GenerateLogDefinitions` attribute, so a `#pragma warning disable` around it, `NoWarn`, or `.editorconfig` can
   silence them.
+- Test projects that reference a shared test-utilities project can use the classes generated there *(v0.20.0+)*: when a
+  referenced assembly opts in the same product assembly and names the test project in its `[InternalsVisibleTo]`, the
+  test project uses those classes and generates only the ones that are not there. Info `LOGA006` at the attribute says
+  which assembly they come from. A class there serves when it has the definitions that the test project would generate,
+  no fewer and no more, so its `All` list is the same too. Another class of that name does not serve, and as the name is
+  taken, the test project gets `LOGA004`. When the two projects see different methods, name both in the
+  `[InternalsVisibleTo]` of the product; when the utilities were built against another build of the product, build them
+  again. Keep the attribute in the test project, also when every class comes from the utilities: without it, no build of
+  the test project checks that they still match the product. With it, each build checks the class of every type whose log
+  methods the test project sees. A class whose type is gone from the product, or has no such method any more, is not
+  checked: it stays in use until the utilities are built again.
 - `LogContractRenderer.Render` takes generated definitions like captured ones.
-- Each generated class has an `All` list *(v0.18.0+)*: every definition of the class, in field order (by method name),
+- Each generated class has an `All` list *(v0.18.0+)*: every definition of the class, sorted by method name (ordinal),
   so `LogContractRenderer.Render(OrderServiceLogDefinitions.All)` is the [contract](#pin-the-log-contract) of the whole
-  type and a new method joins it without a test change. A method left out by `LOGA002` or `LOGA004` is not in it. A
+  type and a new method joins it without a test change. The renderer sorts by event ID itself; for your own loop in that
+  order, use `All.OrderBy(definition => definition.Id.Id)`. A method left out by `LOGA002` or `LOGA004` is not in it. A
   method named `All` takes that name for its own definition, so its class has no list (info `LOGA005`, reported only for a
   class the generator writes). It is an info, not a warning, so a build with warnings as errors does not break; silence it
   as the warnings: `#pragma warning disable LOGA005` around the attribute, `NoWarn`, or `.editorconfig`.
@@ -1153,6 +1173,105 @@ This eliminates the historical pattern of adding temporary `Console.WriteLine` c
 
 ---
 
+## Analyzers
+
+*(v0.20.0+)* The package has one analyzer rule for test code, with a code fix. It is information: the IDE shows it as a
+suggestion with a light bulb for the fix, it does not appear in build output, and it does not fail a build that treats
+warnings as errors. Raise it in `.editorconfig` to enforce it (see [Configuring the rule](#configuring-the-rule)). The
+diagnostics of the generator, `LOGA001` to `LOGA006`, are under [Generated definitions](#generated-definitions-v0170).
+
+| Rule | Severity | Reports | Code fix |
+|---|---|---|---|
+| [`LOGA007`](#loga007) | Info | `Containing("...")` in a check that needs a match, on a text in the message template of one or two `[LoggerMessage]` methods | `Matching(definition)`, or `MatchingAny(first, second)` |
+
+### LOGA007
+
+**A text check that a log definition covers** (Info). Reports `Containing`, `ContainingAll` or `ContainingAny` in a check
+that needs a matching record, when the text is in the message template of one or two `[LoggerMessage]` methods the test
+project sees:
+
+```csharp
+// Reported: "shipped to" is in the template "Order {OrderId} shipped to {City}" of OrderService.LogOrderShipped.
+await Assert.That(collector).HasLogged().Containing("shipped to", StringComparison.Ordinal).Once();
+```
+
+The fix matches the [generated definition](#generated-definitions-v0170) of the method, and adds the using directive for
+it where the file needs one:
+
+```csharp
+await Assert.That(collector).HasLogged().Matching(OrderServiceLogDefinitions.LogOrderShipped).Once();
+```
+
+The text check fails when the line is reworded, although the code still logs it, and it passes on any other line with the
+text. The definition takes the records of that method, whatever they say.
+
+What the rule reports:
+
+- **A check that needs a match**: `HasLogged()` and its shorthands, `WillLog(...)`, and each step of
+  `HasLoggedSequence()`, the steps in `ThenAnyOrder(...)` included. A count, when there is one, has a constant minimum
+  above 0.
+- **A text in one piece of the template**, between two placeholders: `"shipped to"`, not `"Order 42 shipped"`, which
+  spans `{OrderId}`. The text is a constant, compared by `Ordinal` or `OrdinalIgnoreCase`. For `ContainingAll`, one
+  method has every text; for `ContainingAny`, every text is in the template of a method, and the fix names those methods.
+- **A text that one or two methods have.** A text that more methods share is a text check on purpose. Of two methods, a
+  constant level filter in the same check (`AtLevel(LogLevel.Error)`) leaves out the one that logs at another level, and
+  a `NotContaining("...")` by `Ordinal` or `OrdinalIgnoreCase` the one whose template has that text.
+- **Methods of the assemblies the project opts in** with `GenerateLogDefinitions`, of the referenced ones that name it in
+  `[InternalsVisibleTo]`, and of the ones whose generated classes a referenced test-utilities assembly shares. For an
+  assembly without definitions the message asks for the attribute, and the fix is there once the definitions are. The
+  fix can use a shared class without the attribute, but then no build of this project checks that the class still matches
+  the product: add the attribute here too ([details](#generated-definitions-v0170)).
+
+A check gets one report, on the text that the fewest methods have. The fix also removes the other text checks of the same
+check when every record of the definition passes them. It is not offered when it would remove a comment or a directive:
+one between the parentheses, or in a text check that goes.
+
+Left alone:
+
+- a check that can pass without a match: `HasNotLogged()`, `Never()`, `AtMost(n)`, a count with a minimum of 0 or one that
+  is not a constant. There the text also keeps out a line from another source, which a definition does not;
+- a text check that compares by culture, also a `NotContaining`: its result depends on the culture of the test run;
+- one code name, such as `"GetOrderStatus"`: a line often has it from a value (`{Operation} failed`), so the method that
+  spells it out is another one; and a text without a letter or digit;
+- a check that matches by identity already (`Matching(definition)`, `MatchingCall`, `WithEventId`, `WithEventName`,
+  `WithMessageTemplate`), or that has a filter the rule does not read (`MatchingAny`, `MatchingAll`, `Not`, `Where`,
+  `WithMessage`, `WithFilter`, `When`);
+- a chain that is stored in a variable, passed on, or returned by a method or a lambda: the rest of it is not in view. The
+  lambdas of `AssertAllAsync` and `ThenAnyOrder` are read, one of `ThenAnyOrder` when it is a single chain;
+- a text with a brace (`"{ready}"`) of a template without a placeholder: a method without parameters logs the doubled
+  braces of its template (`{{ready}}`);
+- a method that gets no definition (`LOGA002`, `LOGA003`, `LOGA004`).
+
+The rule reads the templates, not the records of a test run, so a test can fail after the fix, for one of two reasons:
+
+- No record matches the definition: the line has the text from a value after all, and another method logged it. Undo the
+  fix, and check the value with `WithProperty`, or keep the text check.
+- `WithProperty key "..." is carried by none of the ... record(s)`: a chain that matches a definition also checks its
+  property keys ([details](#structured-state-property-filters)). When the check expects `null`, it passed before without
+  testing anything: use a key the failure lists. With any other value, another method logged the record, as above.
+
+A test of the wording itself needs the text too: add the definition in front of it,
+`.Matching(definition).Containing("...", StringComparison.Ordinal)`, and the rule leaves it alone.
+
+### Configuring the rule
+
+The severity goes in an `.editorconfig`, as for any analyzer. A section path with a folder in it is relative to the folder
+of the `.editorconfig` file, so this one belongs in the `.editorconfig` at the repository root:
+
+```ini
+# The root .editorconfig. Every test project: log lines are matched by definition.
+[tests/**.cs]
+dotnet_diagnostic.LOGA007.severity = warning
+```
+
+In an `.editorconfig` in a test project's own folder, `[*.cs]` covers that project; `none` turns the rule off. A
+`dotnet_analyzer_diagnostic.severity = warning` line makes every analyzer rule that is enabled by default and has no more
+specific severity entry a warning, this one included, so `TreatWarningsAsErrors` then fails on it unless
+`dotnet_diagnostic.LOGA007.severity = suggestion` sets it back. A single intended text check takes a
+`#pragma warning disable LOGA007` around it, with a comment that says why.
+
+---
+
 ## Cookbook: common patterns
 
 ### Assert no errors were logged
@@ -1392,6 +1511,10 @@ using LogAssertions.TUnit;
 using var loggerFactory = TestOutputLogCollectorBuilder.CreateTeedDiscarding();
 ```
 
+Leave a factory in a `static readonly` field of a test class undisposed when a tool runs the tests more than once in one
+process, as a mutation runner can: after an `[After(Class)]` hook that disposes it, the field is not set again, and
+`CreateLogger` throws `ObjectDisposedException` in every later run. A factory that keeps nothing has nothing to release.
+
 The `FakeLogCollector` itself grows without bound as records accumulate. Scope it per test (the `Create()` / `CreateTeed()` helpers return a fresh one each call); never hold one in a `static readonly` field shared across a reused host.
 
 ### Reuse a filter across many tests
@@ -1601,7 +1724,8 @@ Per [SemVer](https://semver.org/), the `0.x` series is initial development: anyt
 - The top-level shorthand entry points (`HasLoggedOnce`, `HasLoggedExactly`, `HasLoggedNothing`, `HasLoggedWarningOrAbove`, etc.) and `AssertAllAsync`.
 - The fluent chain methods on `HasLoggedAssertion`, `HasNotLoggedAssertion`, `HasLoggedSequenceAssertion`, `HasLoggedOnlyAssertion`, and `WillLogAssertion`: every named filter (`AtLevel`, `Containing`, `WithCategory`, `WithException`, `WithInnerException`, `WithInnerExceptionMessage`, `WithScopeProperty`, `WithScopeProperties`, etc.), every terminator (`Once`, `Exactly`, `Between`, `AtMostOncePer`, `GetMatch`, `GetMatches`, etc.), the sequence-step combinators (`Then`, `ThenAnyOrder`, `Step`), and the combinator methods (`WithFilter`, `MatchingAny`, `MatchingAll`, `Not`, `When`).
 - The `ILogRecordFilter` interface, the `LogFilter` static factory's public methods, `LogDefinition`, and `LogCall`.
-- `GenerateLogDefinitionsAttribute` and what the generator writes: one internal class per type, named `<Type>LogDefinitions` in the type's namespace, with one `LogDefinition` field per `[LoggerMessage]` method named after the method and the `All` list of them *(v0.18.0+)*, and its diagnostic IDs `LOGA001` to `LOGA005`.
+- `GenerateLogDefinitionsAttribute` and what the generator writes: one internal class per type, named `<Type>LogDefinitions` in the type's namespace, with one `LogDefinition` field per `[LoggerMessage]` method named after the method and the `All` list of them *(v0.18.0+)*, and its diagnostic IDs `LOGA001` to `LOGA006`.
+- The ID of the [analyzer rule](#analyzers) `LOGA007`. What a rule reports can change in a minor release.
 - `LogCapture` and the factories: `LogCollectorBuilder.Create` (with and without a `TimeProvider`) / `CreateDiscarding`, `TestOutputLogCollectorBuilder.CreateTeed` (with and without a `TimeProvider`) / `CreateTeedDiscarding`, and the `AddFakeLogging` / `AddTeedFakeLogging` builder extensions.
 - The `LogAssertionsTestLifetime` attribute.
 - The `FakeLogCollector` extension methods: `Filter`, `CountMatching`, `DumpTo`, `WaitForLogAsync`, `WaitForLogsAsync`, `DumpToTestOutput`, `DumpToTestOutputOnFailure`.
@@ -1625,7 +1749,7 @@ The current surface covers the common cases: composable filters, count terminato
 - **Sequence:** `ThenImmediately`, `NotInterleaved`, `InOrder`, `HasNotLoggedSequence`, cursor control (`FromNewest` / `SinceLastAssert`).
 - **Bigger pieces:** `ToVerifyString()` golden files. Adapters for other test frameworks are not planned; the family targets TUnit.
 
-Declined by design: an analyzer policing our own API, and silently injecting global usings via a package `.props` file. Out of scope for AOT: anonymous-object scope inspection and JSON matching (`GetScopeValue<T>` hands a JSON payload in a scope to JsonAssertions.TUnit instead).
+Declined by design: silently injecting global usings via a package `.props` file. Out of scope for AOT: anonymous-object scope inspection and JSON matching (`GetScopeValue<T>` hands a JSON payload in a scope to JsonAssertions.TUnit instead).
 
 [Open a feature request](https://github.com/JohnVerheij/LogAssertions.TUnit/issues/new?template=feature_request.yml) if you would use any of these.
 

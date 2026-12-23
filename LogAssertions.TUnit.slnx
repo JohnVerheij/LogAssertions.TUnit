@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="src/LogAssertions/LogAssertions.csproj" />
+  <Project Path="src/LogAssertions.CodeFixes/LogAssertions.CodeFixes.csproj" />
   <Project Path="src/LogAssertions.Generator/LogAssertions.Generator.csproj" />
   <Project Path="src/LogAssertions.TUnit/LogAssertions.TUnit.csproj" />
   <Project Path="tests/LogAssertions.Generator.Fixture/LogAssertions.Generator.Fixture.csproj" />

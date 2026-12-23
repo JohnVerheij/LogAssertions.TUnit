@@ -13,12 +13,6 @@ internal static class DefinitionScanner
     /// <summary>The name of the list of every definition of a generated class.</summary>
     internal const string AllListName = "All";
 
-    /// <summary>The namespace of the opt-in attribute and of the generated code's types.</summary>
-    private const string LogAssertionsNamespace = "LogAssertions";
-
-    /// <summary>The namespace of Microsoft's logging attribute.</summary>
-    private const string LoggingNamespace = "Microsoft.Extensions.Logging";
-
     /// <summary>The namespace display that names a namespace without the <c>global::</c> prefix.</summary>
     private static readonly SymbolDisplayFormat NamespaceFormat =
         SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
@@ -29,7 +23,7 @@ internal static class DefinitionScanner
     /// <returns>The sources and diagnostics.</returns>
     internal static GenerationResult Scan(Compilation compilation, CancellationToken cancellationToken)
     {
-        var optIns = OptIns(compilation);
+        var optIns = OptIn.Of(compilation.Assembly);
         if (optIns.Count is 0)
             return GenerationResult.Empty;
 
@@ -37,25 +31,45 @@ internal static class DefinitionScanner
         var types = new List<TypeDefinitions>();
         foreach (var (assembly, location) in optIns)
         {
-            var scan = new AssemblyScan(
-                ProductLogging.Of(assembly),
-                SymbolEqualityComparer.Default.Equals(assembly, compilation.Assembly),
-                assembly.GivesAccessTo(compilation.Assembly),
-                location,
-                diagnostics);
-            CollectNamespace(assembly.GlobalNamespace, scan, cancellationToken);
-            if (scan.Found.Count is 0)
+            var found = TypesOf(compilation, assembly, location, diagnostics, cancellationToken);
+            if (found.Count is 0)
                 diagnostics.Add(new DiagnosticInfo(GeneratorDiagnostics.NoVisibleMethods.Id, location, assembly.Identity.Name));
 
-            types.AddRange(scan.Found.Where(static t => t.Methods.Length > 0));
+            types.AddRange(found.Where(static t => t.Methods.Length > 0));
         }
 
         return new GenerationResult(Sources(compilation, types, diagnostics), diagnostics.ToImmutable());
     }
 
+    /// <summary>Returns the definitions of every type of an assembly with <c>[LoggerMessage]</c> methods the test project
+    /// sees.</summary>
+    /// <param name="compilation">The compilation of the test project.</param>
+    /// <param name="assembly">The product assembly.</param>
+    /// <param name="location">The location of its opt-in attribute, for the diagnostics.</param>
+    /// <param name="diagnostics">Receives the diagnostics.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>The definitions, one per type (possibly none left after LOGA002 and LOGA004).</returns>
+    internal static List<TypeDefinitions> TypesOf(
+        Compilation compilation,
+        IAssemblySymbol assembly,
+        LocationInfo? location,
+        ImmutableArray<DiagnosticInfo>.Builder diagnostics,
+        CancellationToken cancellationToken)
+    {
+        var scan = new AssemblyScan(
+            ProductLogging.Of(assembly),
+            SymbolEqualityComparer.Default.Equals(assembly, compilation.Assembly),
+            assembly.GivesAccessTo(compilation.Assembly),
+            location,
+            diagnostics);
+        CollectNamespace(assembly.GlobalNamespace, scan, cancellationToken);
+        return scan.Found;
+    }
+
     /// <summary>Writes one source per generated class, leaving out two types that would generate the same class
-    /// (LOGA003) and a class whose name a type the compilation sees or a namespace already has, or one of whose
-    /// enclosing namespaces a type has (LOGA004).</summary>
+    /// (LOGA003), a class a referenced test assembly already generated for the same type (LOGA006), and a class whose name
+    /// a type the compilation sees or a namespace already has, or one of whose enclosing namespaces a type has
+    /// (LOGA004).</summary>
     /// <param name="compilation">The compilation of the test project, without generated sources.</param>
     /// <param name="types">The definitions of every type.</param>
     /// <param name="diagnostics">Receives the diagnostics.</param>
@@ -67,8 +81,9 @@ internal static class DefinitionScanner
     {
         var sources = ImmutableArray.CreateBuilder<GeneratedSource>();
         var hintNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var shared = new List<(TypeDefinitions Type, IAssemblySymbol Assembly)>();
         foreach (var group in types
-            .GroupBy(static t => QualifiedName(t.Namespace, t.ClassName), StringComparer.Ordinal)
+            .GroupBy(static t => GeneratedNames.Qualified(t.Namespace, t.ClassName), StringComparer.Ordinal)
             .OrderBy(static g => g.Key, StringComparer.Ordinal))
         {
             var members = group.ToArray();
@@ -78,13 +93,17 @@ internal static class DefinitionScanner
                 diagnostics.Add(new DiagnosticInfo(
                     GeneratorDiagnostics.DuplicateClassName.Id, type.OptInLocation, type.TypeDisplay, members[1].TypeDisplay, group.Key));
             }
-            else if (IsTaken(compilation, QualifiedName(type.HintNamespace, type.ClassName)))
+            else if (GeneratedClass.SharedBy(compilation, type) is { } assembly)
+            {
+                shared.Add((type, assembly));
+            }
+            else if (IsTaken(compilation, GeneratedNames.Qualified(type.PlainNamespace, type.ClassName)))
             {
                 diagnostics.Add(new DiagnosticInfo(GeneratorDiagnostics.NameTaken.Id, type.OptInLocation, group.Key, type.TypeDisplay));
             }
             else
             {
-                sources.Add(new GeneratedSource(HintName(type, hintNames), SourceWriter.Write(type)));
+                sources.Add(new GeneratedSource(GeneratedNames.Hint(type, hintNames), SourceWriter.Write(type)));
                 if (!type.ListsAll)
                 {
                     diagnostics.Add(new DiagnosticInfo(
@@ -93,7 +112,31 @@ internal static class DefinitionScanner
             }
         }
 
+        ReportShared(shared, types, diagnostics);
         return sources.ToImmutable();
+    }
+
+    /// <summary>Reports the classes that come from a referenced test assembly (LOGA006): one info per product assembly and
+    /// test assembly, at the opt-in attribute, saying for how many of the product assembly's types.</summary>
+    /// <param name="shared">The types whose class a referenced assembly has, with that assembly.</param>
+    /// <param name="types">The definitions of every type.</param>
+    /// <param name="diagnostics">Receives the diagnostics.</param>
+    private static void ReportShared(
+        List<(TypeDefinitions Type, IAssemblySymbol Assembly)> shared,
+        List<TypeDefinitions> types,
+        ImmutableArray<DiagnosticInfo>.Builder diagnostics)
+    {
+        foreach (var group in shared.GroupBy(static s => (Product: s.Type.Product.Identity, Test: s.Assembly.Identity)))
+        {
+            var total = types.Count(type => type.Product.Identity.Equals(group.Key.Product));
+            var count = group.Count();
+            diagnostics.Add(new DiagnosticInfo(
+                GeneratorDiagnostics.SharedClasses.Id,
+                group.First().Type.OptInLocation,
+                group.Key.Test.Name,
+                count == total ? "every type" : FormattableString.Invariant($"{count} of the {total} types"),
+                group.Key.Product.Name));
+        }
     }
 
     /// <summary>Returns whether the full name of a generated class is taken: a type the compilation sees has it, or a
@@ -102,7 +145,7 @@ internal static class DefinitionScanner
     /// <param name="compilation">The compilation of the test project.</param>
     /// <param name="fullName">The class's full name, its namespace in plain identifiers.</param>
     /// <returns><see langword="true"/> when the name is taken.</returns>
-    private static bool IsTaken(Compilation compilation, string fullName)
+    internal static bool IsTaken(Compilation compilation, string fullName)
     {
         if (HasVisibleType(compilation, fullName))
             return true;
@@ -130,39 +173,7 @@ internal static class DefinitionScanner
     /// <param name="fullName">The full name, its namespace in plain identifiers.</param>
     /// <returns><see langword="true"/> when such a type exists.</returns>
     private static bool HasVisibleType(Compilation compilation, string fullName)
-        => compilation.GetTypesByMetadataName(fullName).Any(existing => compilation.IsSymbolAccessibleWithin(existing, compilation.Assembly));
-
-    /// <summary>Returns the distinct assemblies the compilation names in <c>[assembly: GenerateLogDefinitions]</c>, in
-    /// the order of the attributes, each with the location of the first attribute that names it.</summary>
-    /// <param name="compilation">The compilation.</param>
-    /// <returns>The assemblies and locations.</returns>
-    private static List<(IAssemblySymbol Assembly, LocationInfo? Location)> OptIns(Compilation compilation)
-    {
-        var optIns = new List<(IAssemblySymbol Assembly, LocationInfo? Location)>();
-        foreach (var attribute in compilation.Assembly.GetAttributes())
-        {
-            if (OptedInAssembly(attribute) is { } assembly
-                && !optIns.Exists(o => SymbolEqualityComparer.Default.Equals(o.Assembly, assembly)))
-            {
-                optIns.Add((assembly, LocationInfo.Of(attribute.ApplicationSyntaxReference)));
-            }
-        }
-
-        return optIns;
-    }
-
-    /// <summary>Returns the assembly an assembly attribute opts in: for <c>GenerateLogDefinitions(typeof(T))</c>, the
-    /// assembly that contains <c>T</c> (an array's element type). A type that does not resolve opts in nothing: its
-    /// error type would name the test project.</summary>
-    /// <param name="attribute">The assembly attribute.</param>
-    /// <returns>The assembly, or <see langword="null"/>.</returns>
-    private static IAssemblySymbol? OptedInAssembly(AttributeData attribute)
-        => IsAttribute(attribute.AttributeClass, LogAssertionsNamespace, "GenerateLogDefinitionsAttribute")
-            && attribute.ConstructorArguments.Length is 1
-            && attribute.ConstructorArguments[0].Value is ITypeSymbol type
-            && ElementType(type) is { TypeKind: not TypeKind.Error, ContainingAssembly: { } assembly }
-            ? assembly
-            : null;
+        => GeneratedClass.Visible(compilation, fullName).Length > 0;
 
     /// <summary>Collects the definitions of the types in a namespace and its nested namespaces.</summary>
     /// <param name="ns">The namespace.</param>
@@ -192,7 +203,7 @@ internal static class DefinitionScanner
         // generators ignore (they read method declarations), so such a member logs nothing.
         foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(m => m.MethodKind is MethodKind.Ordinary && scan.Sees(m)))
         {
-            if (LoggerMessage(method) is { } attribute)
+            if (LoggerMessageReader.AttributeOf(method) is { } attribute)
                 methods.Add(Read(method, attribute, scan.Product));
         }
 
@@ -215,46 +226,55 @@ internal static class DefinitionScanner
     private static void AddType(INamedTypeSymbol type, List<MethodDefinition> methods, AssemblyScan scan)
     {
         var display = type.ToDisplayString();
-        var className = ClassName(type);
-        var unique = UniqueMethods(methods, display, className, scan);
+        var className = GeneratedNames.ClassName(type);
+        var (unique, leftOut) = UniqueMethods(methods, display, className, scan);
 
         string? ns = null;
-        string? hintNamespace = null;
+        string? plainNamespace = null;
         if (type.ContainingNamespace is { IsGlobalNamespace: false } containing)
         {
             ns = containing.ToDisplayString(NamespaceFormat);
-            hintNamespace = PlainName(containing);
+            plainNamespace = GeneratedNames.PlainName(containing);
         }
 
         var listsAll = !unique.Any(static method => string.Equals(method.MethodName, AllListName, StringComparison.Ordinal));
         scan.Found.Add(new TypeDefinitions(
-            ns, hintNamespace, className, display, unique, scan.Location, !scan.Product.Telemetry, listsAll));
+            type.ContainingAssembly, ns, plainNamespace, className, display, unique, leftOut, scan.Location, !scan.Product.Telemetry, listsAll));
     }
 
-    /// <summary>Returns the methods of a type that get a definition, ordered by name: not two methods that share a name
-    /// (LOGA002), nor a method named like the generated class (LOGA004).</summary>
+    /// <summary>Splits the methods of a type into those that get a definition, ordered by name, and those that do not: two
+    /// methods that share a name (LOGA002), and a method named like the generated class (LOGA004).</summary>
     /// <param name="methods">The definitions of the type's methods.</param>
     /// <param name="display">The type, as C# displays it.</param>
     /// <param name="className">The generated class name.</param>
     /// <param name="scan">The scan of the type's assembly, which receives the diagnostics.</param>
-    /// <returns>The definitions to generate.</returns>
-    private static ImmutableArray<MethodDefinition> UniqueMethods(
+    /// <returns>The definitions to generate, and the ones left out.</returns>
+    private static (ImmutableArray<MethodDefinition> Unique, ImmutableArray<MethodDefinition> LeftOut) UniqueMethods(
         List<MethodDefinition> methods, string display, string className, AssemblyScan scan)
     {
         var unique = ImmutableArray.CreateBuilder<MethodDefinition>();
+        var leftOut = ImmutableArray.CreateBuilder<MethodDefinition>();
         foreach (var group in methods
             .GroupBy(static m => m.MethodName, StringComparer.Ordinal)
             .OrderBy(static g => g.Key, StringComparer.Ordinal))
         {
             if (group.Skip(1).Any())
+            {
                 scan.Diagnostics.Add(new DiagnosticInfo(GeneratorDiagnostics.DuplicateMethodName.Id, scan.Location, display, group.Key));
+                leftOut.AddRange(group);
+            }
             else if (string.Equals(group.Key, className, StringComparison.Ordinal))
+            {
                 scan.Diagnostics.Add(new DiagnosticInfo(GeneratorDiagnostics.NameTaken.Id, scan.Location, className, display + "." + group.Key));
+                leftOut.AddRange(group);
+            }
             else
+            {
                 unique.Add(group.First());
+            }
         }
 
-        return unique.ToImmutable();
+        return (unique.ToImmutable(), leftOut.ToImmutable());
     }
 
     /// <summary>Reads the definition of a method from its <c>[LoggerMessage]</c> attribute, constructor arguments and
@@ -265,7 +285,7 @@ internal static class DefinitionScanner
     /// <returns>The definition.</returns>
     private static MethodDefinition Read(IMethodSymbol method, AttributeData attribute, ProductLogging product)
     {
-        var (eventId, eventName, level, message) = Arguments(attribute);
+        var (eventId, eventName, level, message) = LoggerMessageReader.Arguments(attribute);
 
         // Both Microsoft generators name the event after the method when the event name is empty or whitespace. An empty
         // or absent message is no template (one logs an empty one, the other none; a definition treats both alike).
@@ -280,145 +300,4 @@ internal static class DefinitionScanner
             template is null ? null : LoggedTemplate.Of(template, product),
             MethodPlaceholders.Of(method, template, level is not null, product));
     }
-
-    /// <summary>Reads the event ID, event name, level, and message a <c>[LoggerMessage]</c> attribute sets, through its
-    /// constructor or as named arguments; each is <see langword="null"/> when the attribute does not set it.</summary>
-    /// <param name="attribute">The attribute.</param>
-    /// <returns>The values the attribute sets.</returns>
-    private static (int? EventId, string? EventName, int? Level, string? Message) Arguments(AttributeData attribute)
-    {
-        int? eventId = null;
-        string? eventName = null;
-        int? level = null;
-        string? message = null;
-
-        // A constructor that does not bind (an error in source the project opts in itself) has no arguments to read.
-        var parameters = attribute.AttributeConstructor?.Parameters ?? [];
-        for (var i = 0; i < attribute.ConstructorArguments.Length && i < parameters.Length; i++)
-        {
-            Apply(parameters[i].Name, attribute.ConstructorArguments[i].Value, ref eventId, ref eventName, ref level, ref message);
-        }
-
-        foreach (var named in attribute.NamedArguments)
-        {
-            Apply(named.Key, named.Value.Value, ref eventId, ref eventName, ref level, ref message);
-        }
-
-        return (eventId, eventName, level, message);
-    }
-
-    /// <summary>Applies one attribute argument to the definition being read. The name matches a constructor parameter
-    /// (<c>eventId</c>, <c>level</c>, <c>message</c>) or a property (<c>EventId</c>, <c>EventName</c>, <c>Level</c>,
-    /// <c>Message</c>); any other argument is ignored.</summary>
-    /// <param name="name">The parameter or property name.</param>
-    /// <param name="value">The argument value.</param>
-    /// <param name="eventId">The event ID read so far.</param>
-    /// <param name="eventName">The event name read so far.</param>
-    /// <param name="level">The level read so far.</param>
-    /// <param name="message">The message read so far.</param>
-    private static void Apply(string name, object? value, ref int? eventId, ref string? eventName, ref int? level, ref string? message)
-    {
-        switch (name.ToUpperInvariant())
-        {
-            case "EVENTID":
-                eventId = Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
-                break;
-            case "EVENTNAME":
-                eventName = value as string;
-                break;
-            case "LEVEL":
-                level = Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
-                break;
-            case "MESSAGE":
-                message = value as string;
-                break;
-        }
-    }
-
-    /// <summary>Returns the generated class name of a type: its name and the names of its containing types joined by
-    /// <c>_</c>, a generic type's number of type parameters after a <c>_</c>, and <c>LogDefinitions</c>.</summary>
-    /// <param name="type">The type.</param>
-    /// <returns>The class name.</returns>
-    private static string ClassName(INamedTypeSymbol type)
-    {
-        var parts = new Stack<string>();
-        for (var current = type; current is not null; current = current.ContainingType)
-        {
-            parts.Push(current.Arity > 0 ? current.Name + "_" + current.Arity.ToString(System.Globalization.CultureInfo.InvariantCulture) : current.Name);
-        }
-
-        return string.Join("_", parts) + "LogDefinitions";
-    }
-
-    /// <summary>Returns a namespace's name without keyword escapes (<c>Edge.event</c> for <c>Edge.@event</c>): a hint
-    /// name must not contain <c>@</c>.</summary>
-    /// <param name="ns">The namespace, not the global one.</param>
-    /// <returns>The name.</returns>
-    private static string PlainName(INamespaceSymbol ns)
-    {
-        var parts = new Stack<string>();
-        for (var current = ns; !current.IsGlobalNamespace; current = current.ContainingNamespace)
-        {
-            parts.Push(current.Name);
-        }
-
-        return string.Join(".", parts);
-    }
-
-    /// <summary>Returns a hint name for a generated class that no other class of the run has, ignoring case: the plain
-    /// namespace and the class name, with a number added on a clash (two type names that differ only in case).</summary>
-    /// <param name="type">The definitions of the type.</param>
-    /// <param name="taken">The hint names given so far; receives this one.</param>
-    /// <returns>The hint name.</returns>
-    private static string HintName(TypeDefinitions type, HashSet<string> taken)
-    {
-        var stem = QualifiedName(type.HintNamespace, type.ClassName);
-        var hint = stem + ".g.cs";
-        var number = 1;
-        while (!taken.Add(hint))
-        {
-            number++;
-            hint = stem + "." + number.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".g.cs";
-        }
-
-        return hint;
-    }
-
-    /// <summary>Returns a method's <c>[LoggerMessage]</c> attribute, or <see langword="null"/> when it has none.</summary>
-    /// <param name="method">The method.</param>
-    /// <returns>The attribute, or <see langword="null"/>.</returns>
-    private static AttributeData? LoggerMessage(IMethodSymbol method)
-        => method.GetAttributes().FirstOrDefault(static a => IsAttribute(a.AttributeClass, LoggingNamespace, "LoggerMessageAttribute"));
-
-    /// <summary>Returns the element type of an array type, through every rank, or the type itself: an opt-in that names
-    /// <c>typeof(Order[])</c> means the assembly of <c>Order</c>.</summary>
-    /// <param name="type">The type.</param>
-    /// <returns>The element type.</returns>
-    private static ITypeSymbol ElementType(ITypeSymbol type)
-    {
-        while (type is IArrayTypeSymbol array)
-        {
-            type = array.ElementType;
-        }
-
-        return type;
-    }
-
-    /// <summary>Returns a class name qualified with its namespace.</summary>
-    /// <param name="ns">The namespace, or <see langword="null"/> for the global namespace.</param>
-    /// <param name="className">The class name.</param>
-    /// <returns>The qualified name.</returns>
-    private static string QualifiedName(string? ns, string className)
-        => ns is null ? className : ns + "." + className;
-
-    /// <summary>Returns whether a class is the attribute with the given namespace and name. An attribute class the
-    /// compilation cannot resolve is no match: its arguments would read as absent, and the definition would be wrong.</summary>
-    /// <param name="attributeClass">The attribute class, when it resolved.</param>
-    /// <param name="ns">The namespace.</param>
-    /// <param name="name">The name.</param>
-    /// <returns><see langword="true"/> on a match.</returns>
-    private static bool IsAttribute(INamedTypeSymbol? attributeClass, string ns, string name)
-        => attributeClass is { TypeKind: not TypeKind.Error }
-        && string.Equals(attributeClass.Name, name, StringComparison.Ordinal)
-        && string.Equals(attributeClass.ContainingNamespace.ToDisplayString(), ns, StringComparison.Ordinal);
 }

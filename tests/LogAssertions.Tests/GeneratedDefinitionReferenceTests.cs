@@ -116,6 +116,17 @@ internal sealed class GeneratedDefinitionReferenceTests
         yield return () => new ReferenceCase("Extensions/StructLoggerFirst", Ex.StructLoggerLogMessagesLogDefinitions.StructFirst, static log => Ex.StructLoggerLogMessages.StructFirst(default, log, 4));
     }
 
+    /// <summary>The methods of both fixtures whose template has escaped braces and no placeholder: whether the record has them
+    /// doubled depends on the generator and on whether the method has a parameter.</summary>
+    /// <returns>The cases.</returns>
+    public static IEnumerable<Func<ReferenceCase>> EscapedBraceCases()
+    {
+        yield return () => new ReferenceCase("Runtime/EscapedBracesOnly", Rt.FixtureLogMessagesLogDefinitions.EscapedBracesOnly, static log => Rt.FixtureLogMessages.EscapedBracesOnly(log));
+        yield return () => new ReferenceCase("Runtime/EscapedBracesUnusedParameter", Rt.FixtureLogMessagesLogDefinitions.EscapedBracesUnusedParameter, static log => Rt.FixtureLogMessages.EscapedBracesUnusedParameter(log, 1));
+        yield return () => new ReferenceCase("Extensions/EscapedBracesOnly", Ex.FixtureLogMessagesLogDefinitions.EscapedBracesOnly, static log => Ex.FixtureLogMessages.EscapedBracesOnly(log));
+        yield return () => new ReferenceCase("Extensions/EscapedBracesUnusedParameter", Ex.FixtureLogMessagesLogDefinitions.EscapedBracesUnusedParameter, static log => Ex.FixtureLogMessages.EscapedBracesUnusedParameter(log, 1));
+    }
+
     /// <summary>Verifies a generated definition renders the same contract line as the definition captured from the
     /// method's real record: event ID, event name, level, template, and placeholder names. A method that takes its level
     /// as a parameter (recorded per case, not read from the generated definition) must generate no level, and the captured
@@ -126,6 +137,7 @@ internal sealed class GeneratedDefinitionReferenceTests
     [Test]
     [MethodDataSource(nameof(RuntimeCases))]
     [MethodDataSource(nameof(ExtensionsCases))]
+    [MethodDataSource(nameof(EscapedBraceCases))]
     public async Task GeneratedEqualsCapturedAsync(ReferenceCase reference, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -146,6 +158,7 @@ internal sealed class GeneratedDefinitionReferenceTests
     [Test]
     [MethodDataSource(nameof(RuntimeCases))]
     [MethodDataSource(nameof(ExtensionsCases))]
+    [MethodDataSource(nameof(EscapedBraceCases))]
     public async Task GeneratedPlaceholderNamesAreInRecordOrderAsync(ReferenceCase reference, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -161,6 +174,7 @@ internal sealed class GeneratedDefinitionReferenceTests
     [Test]
     [MethodDataSource(nameof(RuntimeCases))]
     [MethodDataSource(nameof(ExtensionsCases))]
+    [MethodDataSource(nameof(EscapedBraceCases))]
     public async Task GeneratedMatchesTheRecordAsync(ReferenceCase reference, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -168,6 +182,27 @@ internal sealed class GeneratedDefinitionReferenceTests
         reference.Invoke(new FakeLogger(collector));
 
         await Assert.That(collector.CountMatching(LogFilter.Matching(reference.Generated))).IsEqualTo(1);
+    }
+
+    /// <summary>Verifies the static text the analyzer reads from a template is in the message of the method's real record,
+    /// each part of it.</summary>
+    /// <param name="reference">The fixture method.</param>
+    /// <param name="cancellationToken">The test cancellation token.</param>
+    [Test]
+    [MethodDataSource(nameof(RuntimeCases))]
+    [MethodDataSource(nameof(ExtensionsCases))]
+    [MethodDataSource(nameof(EscapedBraceCases))]
+    public async Task StaticTextIsInTheRecordAsync(ReferenceCase reference, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FakeLogCollector collector = new();
+        reference.Invoke(new FakeLogger(collector));
+        var message = collector.LatestRecord.Message;
+
+        foreach (var part in Generator.StaticText.Of(reference.Generated.Template ?? string.Empty))
+        {
+            await Assert.That(message).Contains(part, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>Verifies which definitions have records that share their keys, against both of Microsoft's logging
@@ -180,6 +215,7 @@ internal sealed class GeneratedDefinitionReferenceTests
     [Test]
     [MethodDataSource(nameof(RuntimeCases))]
     [MethodDataSource(nameof(ExtensionsCases))]
+    [MethodDataSource(nameof(EscapedBraceCases))]
     public async Task RecordsShareKeysFollowsTheGeneratorAsync(ReferenceCase reference, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -209,6 +245,8 @@ internal sealed class GeneratedDefinitionReferenceTests
             Rt.FixtureLogMessagesLogDefinitions.DerivedFromMethodName,
             Rt.FixtureLogMessagesLogDefinitions.EmptyEventName,
             Rt.FixtureLogMessagesLogDefinitions.EmptyMessage,
+            Rt.FixtureLogMessagesLogDefinitions.EscapedBracesOnly,
+            Rt.FixtureLogMessagesLogDefinitions.EscapedBracesUnusedParameter,
             Rt.FixtureLogMessagesLogDefinitions.EventIdAndEventName,
             Rt.FixtureLogMessagesLogDefinitions.ExceptionInTemplate,
             Rt.FixtureLogMessagesLogDefinitions.FormatAlignmentAndEscapes,

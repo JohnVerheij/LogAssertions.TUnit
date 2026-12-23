@@ -157,7 +157,7 @@ await Assert.That(collector).HasLogged()
     .WithMessageTemplate("Order {OrderId} processed").AtLeast(1);
 ```
 
-**Generate the definitions of your `[LoggerMessage]` methods (v0.17.0+):** name one type of the product assembly once, and the generator (it ships in the LogAssertions package) writes a `LogDefinition` per method at compile time, without reflection, in a class named after the type with `LogDefinitions` appended. It sees `public` and `protected` methods, and `internal` ones through `[InternalsVisibleTo]`:
+**Generate the definitions of your `[LoggerMessage]` methods (v0.17.0+):** name one type of the product assembly once, and the generator (it ships in the LogAssertions package) writes a `LogDefinition` per method at compile time, without reflection, in a class named after the type with `LogDefinitions` appended. It sees `public` and `protected` methods, and `internal` ones through `[InternalsVisibleTo]`, so make the `[LoggerMessage]` methods `internal` first (a `private` one gets no definition):
 
 ```csharp no-compile
 [assembly: GenerateLogDefinitions(typeof(OrderService))]
@@ -167,7 +167,9 @@ await Assert.That(collector).HasLogged()
 await Assert.That(collector).HasLogged().Matching(OrderServiceLogDefinitions.LogOrderShipped).Once();
 ```
 
-Each generated class also has an `All` list of its definitions *(v0.18.0+)*, for the contract of the whole type in one call (below); a method named `All` keeps that name for its own definition, and its class has no list (info `LOGA005`).
+Each generated class also has an `All` list of its definitions *(v0.18.0+)*, for the contract of the whole type in one call (below); a method named `All` keeps that name for its own definition, and its class has no list (info `LOGA005`). A test project uses the classes that a referenced test-utilities project already generated and shows to it through `[InternalsVisibleTo]` *(v0.20.0+; info `LOGA006`)*.
+
+**Analyzer rule [`LOGA007`](https://logassertions.dev/#loga007) (v0.20.0+):** `HasLogged().Containing("shipped to", ...)` on the text of one or two `[LoggerMessage]` methods gets a suggestion in the IDE, with a code fix that writes `Matching(OrderServiceLogDefinitions.LogOrderShipped)`. It is an info, not in build output; `dotnet_diagnostic.LOGA007.severity = warning` in `.editorconfig` enforces it. [What it reports, what it leaves alone, and when to undo the fix.](https://logassertions.dev/#analyzers)
 
 **Assert a `[LoggerMessage]` definition was logged by identity (v0.11.0+):** take it from the generated definitions, or capture the definition once (argument values in the capture lambda are throwaway) and assert by identity: event ID, name, and template. Wording edits stop breaking the test; a renamed definition breaks at compile time:
 

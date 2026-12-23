@@ -41,7 +41,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The code fix takes the diagnostic ID and its property names from here; the tests drive the generator and the
+         analyzer. -->
+    <InternalsVisibleTo Include="LogAssertions.CodeFixes" />
     <InternalsVisibleTo Include="LogAssertions.Tests" />
+    <InternalsVisibleTo Include="LogAssertions.TUnit.Tests" />
   </ItemGroup>
 
 </Project>
