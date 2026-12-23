@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0-preview.1] - 2026-12-23: a definition suggested for a check on the text of a log method
+
 ### Added
 
 - **`HasLogged().Containing("shipped to", StringComparison.Ordinal)`** on the text of a log method gets a suggestion, the analyzer rule `LOGA007` (info), to match the method's generated definition instead, and a code fix that writes it: `HasLogged().Matching(OrderServiceLogDefinitions.LogOrderShipped)`, or `MatchingAny(first, second)` when two methods have the text, with the using directive where the file needs one. It reports `Containing`, `ContainingAll` and `ContainingAny` in a check that needs a match (`HasLogged()` and its shorthands, `WillLog(...)`, each step of `HasLoggedSequence()`), on a constant text, compared by `Ordinal` or `OrdinalIgnoreCase`, that is in the message template of one or two `[LoggerMessage]` methods the project sees. It leaves alone `HasNotLogged()` and every count that admits zero, a text that three or more methods share, and one code name such as `"GetOrderStatus"`, which a line often has from a value. The IDE shows it as a suggestion and it is not in build output; a `dotnet_analyzer_diagnostic.severity = warning` line makes it a warning, so a project with that line and `TreatWarningsAsErrors` fails on it until it is fixed or set back in `.editorconfig` (`dotnet_diagnostic.LOGA007.severity = suggestion`).
@@ -27,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **README: Analyzers** describes `LOGA007`, what it leaves alone, when to undo its fix, and how to change its severity in `.editorconfig`.
 - **README: Generated definitions** says first which methods the generator sees, and names the namespace of the generated classes and the order of `All`.
 - **README:** the section on loggers that keep nothing says why a factory in a `static readonly` field is not disposed in `[After(Class)]` when a tool runs the tests more than once in one process.
+- **`TUnit.Assertions`** and **`TUnit.Core`** minimum versions raised from 1.92.1 to 1.95.9.
 
 ### Fixed
 
@@ -551,7 +554,8 @@ Documentation-only release. No API or behavior change.
 - **Failure-message snapshot rendering** with 4-character level abbreviations matching the `Microsoft.Extensions.Logging` console formatter (`trce`, `dbug`, `info`, `warn`, `fail`, `crit`, `none`), indented `props:` line listing each record's structured properties (excluding the `{OriginalFormat}` entry, already implied by the message line), indented `scope:` line rendering each active scope's content as `key=value` pairs (or `ToString()` for opaque scopes), and indented `exception:` line with type name and message.
 - **`.And` / `.Or`** chaining via TUnit's `Assertion<T>` base class.
 
-[unreleased]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.19.0...HEAD
+[unreleased]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.20.0-preview.1...HEAD
+[0.20.0-preview.1]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.19.0...v0.20.0-preview.1
 [0.19.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.16.0...v0.17.0
