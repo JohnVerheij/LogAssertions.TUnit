@@ -55,9 +55,8 @@ internal static class StaticText
         return parts.ToImmutable();
     }
 
-    /// <summary>Returns whether a text lies in one part of a static text, so that every record of the template carries it. Compared
-    /// by ordinal values, also for a check that compares by culture: the culture is the one of the test run, which a
-    /// compiler does not know (see <see cref="TextCheck.IsSurelyPassedBy"/>).</summary>
+    /// <summary>Returns whether a text lies in one part of a static text, so that every record of the template carries it,
+    /// compared by ordinal values.</summary>
     /// <param name="parts">The parts.</param>
     /// <param name="text">The text.</param>
     /// <param name="ignoreCase">Whether the check ignores case.</param>

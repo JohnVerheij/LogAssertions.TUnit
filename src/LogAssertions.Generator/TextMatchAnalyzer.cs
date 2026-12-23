@@ -76,7 +76,7 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
             .OrderBy(static candidate => candidate.Definitions.Count)
             .FirstOrDefault();
         if (reported?.Call == call)
-            Report(context, reported, definitions, checks.Where(check => check != reported && definitions.TrueForAll(check.IsSurelyPassedBy)));
+            Report(context, reported, definitions, checks.Where(check => check != reported && definitions.TrueForAll(check.IsPassedBy)));
     }
 
     /// <summary>Returns the definitions that explain a text check.</summary>
@@ -102,8 +102,7 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
     /// <param name="context">The context of the invocation.</param>
     /// <param name="check">The text check.</param>
     /// <param name="definitions">The definitions that explain it.</param>
-    /// <param name="redundant">The other text checks of the same check that every record of the definitions passes, whatever
-    /// the culture of the test run.</param>
+    /// <param name="redundant">The other text checks of the same check that every record of the definitions passes.</param>
     private static void Report(
         OperationAnalysisContext context, TextCheck check, List<TemplateDefinition> definitions, IEnumerable<TextCheck> redundant)
     {

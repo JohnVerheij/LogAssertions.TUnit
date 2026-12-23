@@ -28,7 +28,9 @@ internal static class GeneratedClass
     /// <summary>
     /// Returns the referenced assembly whose generated class serves for <paramref name="type"/>: it has the definition the
     /// test project would generate for each method. A class without one of them (the utilities do not see the product's
-    /// internals) does not serve, nor does one with another (they were built against another build of the product).
+    /// internals) does not serve, nor does one with another (they were built against another build of the product), nor
+    /// one whose <c>All</c> is the definition of a method that only the utilities see, where the test project expects the
+    /// list.
     /// </summary>
     /// <param name="compilation">The compilation of the test project, without generated sources.</param>
     /// <param name="type">The definitions the test project would generate.</param>
@@ -37,6 +39,7 @@ internal static class GeneratedClass
         => Of(compilation, type) is { } existing
             && !SymbolEqualityComparer.Default.Equals(existing.ContainingAssembly, compilation.Assembly)
             && type.Methods.All(method => HasDefinition(existing, type, method))
+            && !(type.ListsAll && existing.GetMembers(DefinitionScanner.AllListName).Any(static member => DefinitionVersion.On(member) is not null))
             ? existing.ContainingAssembly
             : null;
 
@@ -48,14 +51,12 @@ internal static class GeneratedClass
     internal static INamedTypeSymbol[] Visible(Compilation compilation, string fullName)
         => [.. compilation.GetTypesByMetadataName(fullName).Where(type => compilation.IsSymbolAccessibleWithin(type, compilation.Assembly))];
 
-    /// <summary>Returns whether a class has the definition of a method as the method is now: a public static field of type
-    /// <c>LogDefinition</c> named after the method, with the version the generator gives it.</summary>
+    /// <summary>Returns whether a class has the definition of a method as the method is now: a field named after the method,
+    /// with the version the generator gives it.</summary>
     /// <param name="existing">The class.</param>
     /// <param name="type">The definitions of the type that declares the method.</param>
     /// <param name="method">The method.</param>
     /// <returns><see langword="true"/> when it has.</returns>
     internal static bool HasDefinition(INamedTypeSymbol existing, TypeDefinitions type, MethodDefinition method)
-        => existing.GetMembers(method.MethodName).Any(member => member is IFieldSymbol { IsStatic: true, DeclaredAccessibility: Accessibility.Public } field
-            && string.Equals(field.Type.ToDisplayString(), "LogAssertions.LogDefinition", StringComparison.Ordinal)
-            && DefinitionVersion.IsOn(field, DefinitionVersion.Of(type, method)));
+        => existing.GetMembers(method.MethodName).Any(member => string.Equals(DefinitionVersion.On(member), DefinitionVersion.Of(type, method), StringComparison.Ordinal));
 }

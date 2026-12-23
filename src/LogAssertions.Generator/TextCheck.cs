@@ -10,7 +10,9 @@ using Microsoft.CodeAnalysis.Text;
 namespace LogAssertions.Generator;
 
 /// <summary>A text check of a log assertion (<c>Containing</c>, <c>ContainingAll</c>, <c>ContainingAny</c>), or its opposite
-/// (<c>NotContaining</c>), whose texts and comparison are constants.</summary>
+/// (<c>NotContaining</c>), whose texts are constants and whose comparison is ordinal. One that compares by culture is not
+/// read, as its result depends on the culture of the test run: with a Turkish one, <c>"SHIPPED"</c> does not contain
+/// <c>"shipped"</c>, case ignored.</summary>
 internal sealed class TextCheck
 {
     /// <summary>The names of the text checks.</summary>
@@ -20,14 +22,17 @@ internal sealed class TextCheck
     /// <summary>The name of the opposite of a text check.</summary>
     private const string Opposite = "NotContaining";
 
+    /// <summary>The value of <see cref="StringComparison.Ordinal"/>.</summary>
+    private const int Ordinal = 4;
+
+    /// <summary>The value of <see cref="StringComparison.OrdinalIgnoreCase"/>.</summary>
+    private const int OrdinalIgnoreCase = 5;
+
     /// <summary>The texts.</summary>
     private readonly ImmutableArray<string> _texts;
 
     /// <summary>Whether the comparison ignores case.</summary>
     private readonly bool _ignoreCase;
-
-    /// <summary>Whether the comparison is ordinal, not one by culture.</summary>
-    private readonly bool _ordinal;
 
     /// <summary>Whether one of the texts is enough (<c>ContainingAny</c>).</summary>
     private readonly bool _any;
@@ -40,14 +45,12 @@ internal sealed class TextCheck
     /// <param name="name">The name of the method in the call.</param>
     /// <param name="texts">The texts.</param>
     /// <param name="ignoreCase">Whether the comparison ignores case.</param>
-    /// <param name="ordinal">Whether the comparison is ordinal.</param>
-    private TextCheck(IInvocationOperation call, SimpleNameSyntax name, ImmutableArray<string> texts, bool ignoreCase, bool ordinal)
+    private TextCheck(IInvocationOperation call, SimpleNameSyntax name, ImmutableArray<string> texts, bool ignoreCase)
     {
         Call = call;
         _name = name;
         _texts = texts;
         _ignoreCase = ignoreCase;
-        _ordinal = ordinal;
         _any = LogChain.Calls(call, "ContainingAny");
     }
 
@@ -60,16 +63,16 @@ internal sealed class TextCheck
     /// <summary>Reads a text check.</summary>
     /// <param name="call">A call.</param>
     /// <returns>The check, or <see langword="null"/> when the call is not a text check, is not written as
-    /// <c>receiver.Name(arguments)</c>, or a text or the comparison is not a constant.</returns>
+    /// <c>receiver.Name(arguments)</c>, a text is not a constant, or the comparison is not a constant or not ordinal.</returns>
     internal static TextCheck? Read(IInvocationOperation call) => Names.Contains(call.TargetMethod.Name) ? ReadTexts(call) : null;
 
-    /// <summary>Returns whether a call takes no record of a method: an ordinal <c>NotContaining</c> with a text that is in the
+    /// <summary>Returns whether a call takes no record of a method: a <c>NotContaining</c> with a text that is in the
     /// static text of its template.</summary>
     /// <param name="call">A call of a check.</param>
     /// <param name="template">The method.</param>
     /// <returns><see langword="true"/> when it takes none.</returns>
     internal static bool Excludes(IInvocationOperation call, TemplateDefinition template)
-        => LogChain.Calls(call, Opposite) && ReadTexts(call) is { } excluded && excluded.IsSurelyPassedBy(template);
+        => LogChain.Calls(call, Opposite) && ReadTexts(call) is { } excluded && excluded.IsPassedBy(template);
 
     /// <summary>Reads the texts and the comparison of a call.</summary>
     /// <param name="call">A call with the name of a text check, or of its opposite.</param>
@@ -84,9 +87,8 @@ internal sealed class TextCheck
 
         var (values, comparison) = Arguments(call);
         var texts = values.Select(static value => value.ConstantValue.Value).OfType<string>().ToImmutableArray();
-        // The values of StringComparison that ignore case are the odd ones, and the ordinal ones are the last two, 4 and 5.
-        return comparison is { } kind && texts.Length > 0 && texts.Length == values.Length
-            ? new TextCheck(call, name, texts, ignoreCase: kind % 2 is 1, ordinal: kind > 3)
+        return comparison is { } kind and (Ordinal or OrdinalIgnoreCase) && texts.Length > 0 && texts.Length == values.Length
+            ? new TextCheck(call, name, texts, ignoreCase: kind is OrdinalIgnoreCase)
             : null;
     }
 
@@ -117,16 +119,10 @@ internal sealed class TextCheck
         return [.. templates.Where(IsPassedBy)];
     }
 
-    /// <summary>Returns whether every record of a method passes the check in every test run. That is not known for a check that
-    /// compares by culture: with a Turkish one, <c>"SHIPPED"</c> does not contain <c>"shipped"</c>, case ignored.</summary>
-    /// <param name="template">The method.</param>
-    /// <returns><see langword="true"/> when it does.</returns>
-    internal bool IsSurelyPassedBy(TemplateDefinition template) => _ordinal && IsPassedBy(template);
-
     /// <summary>Returns whether every record of a method passes the check, by the static text of its template.</summary>
     /// <param name="template">The method.</param>
     /// <returns><see langword="true"/> when it does.</returns>
-    private bool IsPassedBy(TemplateDefinition template)
+    internal bool IsPassedBy(TemplateDefinition template)
         => _any
             ? _texts.Any(text => StaticText.Contains(template.StaticText, text, _ignoreCase))
             : _texts.All(text => StaticText.Contains(template.StaticText, text, _ignoreCase));

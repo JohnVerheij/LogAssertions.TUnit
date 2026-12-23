@@ -99,7 +99,6 @@ internal sealed class TextMatchAnalyzerTests
     [Test]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped to\", StringComparison.Ordinal)|};", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"SHIPPED\", StringComparison.OrdinalIgnoreCase)|}.Once();", "Matching(OrderLogLogDefinitions.Shipped)")]
-    [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.CurrentCulture)|}.Once();", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(comparison: StringComparison.Ordinal, substring: Shipped)|}.AtLeast(1);", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"packed {by hand}\", StringComparison.Ordinal)|}.Exactly(2);", "Matching(OrderLogLogDefinitions.Packed)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"declined\", StringComparison.Ordinal)|}.Between(1, 2);", "MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable)")]
@@ -255,6 +254,14 @@ internal sealed class TextMatchAnalyzerTests
     [Arguments("await Assert.That(collector).HasLogged().ContainingAll(StringComparison.Ordinal);")]
     [Arguments("await Assert.That(collector).HasLogged().Containing(\"{\", StringComparison.Ordinal);")]
     [Arguments("await Assert.That(collector).HasLogged().Containing(null!, StringComparison.Ordinal);")]
+    // Compared by culture: under the one of a test run it can fail where the definition matches (a Turkish one does not
+    // take I for i).
+    [Arguments("await Assert.That(collector).HasLogged().Containing(\"shipped\", StringComparison.CurrentCulture);")]
+    [Arguments("await Assert.That(collector).HasLogged().Containing(\"SHIPPED\", StringComparison.CurrentCultureIgnoreCase);")]
+    [Arguments("await Assert.That(collector).HasLogged().Containing(\"shipped\", StringComparison.InvariantCulture);")]
+    [Arguments("await Assert.That(collector).HasLogged().Containing(\"SHIPPED\", StringComparison.InvariantCultureIgnoreCase);")]
+    [Arguments("await Assert.That(collector).HasLogged().ContainingAll(StringComparison.CurrentCultureIgnoreCase, \"SHIPPED\", \"TO\");")]
+    [Arguments("await Assert.That(collector).HasLogged().ContainingAny(StringComparison.CurrentCultureIgnoreCase, \"SHIPPED\", \"PACKED\");")]
     // One code name: the line can have it from a value.
     [Arguments("await Assert.That(collector).HasLogged().Containing(\"GetStatus\", StringComparison.Ordinal);")]
     [Arguments("await Assert.That(collector).HasLogged().ContainingAll(StringComparison.Ordinal, \"GetStatus\", \"failed\");")]

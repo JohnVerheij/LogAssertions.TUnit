@@ -1,4 +1,3 @@
-using System;
 using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -44,11 +43,13 @@ internal static class DefinitionVersion
         return EventIdHash.Bits(string.Join("\0", parts)).ToString("x8", CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Returns whether a field has a version on it.</summary>
-    /// <param name="field">The field.</param>
-    /// <param name="version">The version.</param>
-    /// <returns><see langword="true"/> when it has.</returns>
-    internal static bool IsOn(IFieldSymbol field, string version)
-        => field.GetAttributes().Any(attribute => LoggerMessageReader.IsAttribute(attribute.AttributeClass, AttributeNamespace, AttributeName)
-            && string.Equals(attribute.ConstructorArguments.LastOrDefault().Value as string, version, StringComparison.Ordinal));
+    /// <summary>Returns the version on a member of a class.</summary>
+    /// <param name="member">The member.</param>
+    /// <returns>The version, or <see langword="null"/> for a member without one: only a generated definition has it, not the
+    /// <c>All</c> list of a generated class.</returns>
+    internal static string? On(ISymbol member)
+        => member.GetAttributes()
+            .Where(static attribute => LoggerMessageReader.IsAttribute(attribute.AttributeClass, AttributeNamespace, AttributeName))
+            .Select(static attribute => attribute.ConstructorArguments.LastOrDefault().Value as string)
+            .FirstOrDefault();
 }

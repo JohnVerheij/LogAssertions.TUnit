@@ -671,7 +671,8 @@ method that stays `private` match with `WithEventId(...)` or `WithEventName(...)
   and as its name is taken, the test project gets `LOGA004`: name the utilities in the `[InternalsVisibleTo]` of the
   product too, so both see the same methods. The same goes for a class with another definition of a method, from an
   assembly that was built against another build of the product: build it again. The `All` list of a shared class has every
-  method that the utilities see, also one that the test project does not.
+  method that the utilities see, also one that the test project does not; when such a method is itself named `All`, the
+  class has no list and does not serve.
 - `LogContractRenderer.Render` takes generated definitions like captured ones.
 - Each generated class has an `All` list *(v0.18.0+)*: every definition of the class, sorted by method name (ordinal),
   so `LogContractRenderer.Render(OrderServiceLogDefinitions.All)` is the [contract](#pin-the-log-contract) of the whole
@@ -1208,24 +1209,24 @@ What the rule reports:
   `HasLoggedSequence()`, the steps in `ThenAnyOrder(...)` included. A count, when there is one, has a constant minimum
   above 0.
 - **A text in one piece of the template**, between two placeholders: `"shipped to"`, not `"Order 42 shipped"`, which
-  spans `{OrderId}`. The text and the `StringComparison` are constants. For `ContainingAll`, one method has every text;
-  for `ContainingAny`, every text is in the template of a method, and the fix names those methods.
+  spans `{OrderId}`. The text is a constant, compared by `Ordinal` or `OrdinalIgnoreCase`. For `ContainingAll`, one
+  method has every text; for `ContainingAny`, every text is in the template of a method, and the fix names those methods.
 - **A text that one or two methods have.** A text that more methods share is a text check on purpose. Of two methods, a
   constant level filter in the same check (`AtLevel(LogLevel.Error)`) leaves out the one that logs at another level, and
-  an ordinal `NotContaining("...")` the one whose template has that text.
+  `NotContaining("...")` the one whose template has that text.
 - **Methods of the assemblies the project opts in** with `GenerateLogDefinitions`, of the referenced ones that name it in
   `[InternalsVisibleTo]`, and of the ones whose generated classes a referenced test-utilities assembly shares. For an
   assembly without the attribute the message asks for it, and the fix is there once the definitions are.
 
 A check gets one report, on the text that the fewest methods have. The fix also removes the other text checks of the same
-check when every record of the definition passes them; one that compares by culture stays, as its result depends on the
-culture of the test run. The fix is not offered when it would remove a comment or a directive: one between the
-parentheses, or in a text check that goes.
+check when every record of the definition passes them. It is not offered when it would remove a comment or a directive:
+one between the parentheses, or in a text check that goes.
 
 Left alone:
 
 - a check that can pass without a match: `HasNotLogged()`, `Never()`, `AtMost(n)`, a count with a minimum of 0 or one that
   is not a constant. There the text also keeps out a line from another source, which a definition does not;
+- a text check that compares by culture, also a `NotContaining`: its result depends on the culture of the test run;
 - one code name, such as `"GetOrderStatus"`: a line often has it from a value (`{Operation} failed`), so the method that
   spells it out is another one; and a text without a letter or digit;
 - a check that matches by identity already (`Matching(definition)`, `MatchingCall`, `WithEventId`, `WithEventName`,
