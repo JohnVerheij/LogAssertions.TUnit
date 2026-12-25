@@ -10,18 +10,23 @@ using Microsoft.CodeAnalysis.Operations;
 namespace LogAssertions.Generator;
 
 /// <summary>
-/// Reports <c>LOGA007</c> (info) for a text check, <c>Containing</c>, <c>ContainingAll</c> or <c>ContainingAny</c> with
-/// constant texts, that needs a matching record (<c>HasLogged()</c>, <c>WillLog()</c>, a step of
-/// <c>HasLoggedSequence()</c>) and whose text lies in the static text of one or two <c>[LoggerMessage]</c> templates the
-/// project sees: matching the definition instead says which line the test means, and keeps passing when the line is
-/// reworded.
+/// Reports a text check, <c>Containing</c>, <c>ContainingAll</c> or <c>ContainingAny</c> with constant texts, that needs a
+/// matching record (<c>HasLogged()</c>, <c>WillLog()</c>, a step of <c>HasLoggedSequence()</c>) and whose text lies in the
+/// static text of the <c>[LoggerMessage]</c> templates the project sees. <c>LOGA007</c> (info), when one or two log methods
+/// fit the whole check: matching the definition instead says which line the test means, and keeps passing when the line is
+/// reworded. <c>LOGA008</c> (info), when more do and each filter of the check is read: the check does not say which line the
+/// test means.
 /// </summary>
 /// <remarks>
 /// <para>Silent on a check that can pass without a match (<c>HasNotLogged()</c>, <c>Never()</c>, <c>AtMost(n)</c>): the text
-/// also excludes the line from a source without a definition. Silent on a text that three or more templates share, that no
-/// template has in one piece, that is one code name (often a value's text), or that is not a constant; on a check that
-/// matches by identity already; and where the chain is not in view as a whole (see <see cref="LogChain"/>). A check gets
-/// one report, on the text check that the fewest templates explain.</para>
+/// also excludes the line from a source without a definition. Silent on a text that no template has in one piece, that is
+/// one code name (often a value's text), or that is not a constant; on a check that matches by identity already; and where
+/// the chain is not in view as a whole (see <see cref="LogChain"/>). A check gets one report, on the text check that the
+/// fewest templates explain.</para>
+/// <para>A log method fits when its template has the text, and no other call of the check leaves out its records (see
+/// <see cref="RecordFilter"/>). Another text of the check, when a method has it, leaves only the methods that have both; a
+/// text that no method has is in a value. Silent when each text is in a method and none has them all: one of them is in a
+/// value then, and the check does not say which.</para>
 /// <para>The properties of the diagnostic name the generated classes and definitions the code fix writes; without them
 /// there is no fix. The additional locations are the other text checks of the same check that the definitions make
 /// redundant.</para>
@@ -36,11 +41,14 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
     /// <summary>The separator of the definitions, which no name has.</summary>
     internal const char DefinitionSeparator = ';';
 
-    /// <summary>The most templates that can explain a text: a text more of them share is a text check on purpose.</summary>
+    /// <summary>The most methods whose definitions are named: with more, the check does not say which one it means.</summary>
     private const int MaxDefinitions = 2;
 
+    /// <summary>The number of methods the message of <c>LOGA008</c> names.</summary>
+    private const int Examples = 3;
+
     /// <inheritdoc/>
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [GeneratorDiagnostics.TextMatch];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [GeneratorDiagnostics.TextMatch, GeneratorDiagnostics.ManyMethods];
 
     /// <inheritdoc/>
     public override void Initialize(AnalysisContext context)
@@ -59,7 +67,7 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
         });
     }
 
-    /// <summary>Reports an invocation when it is a text check that definitions explain, and the one of its check that the
+    /// <summary>Reports an invocation when it is a text check that log methods explain, and the one of its check that the
     /// fewest explain (the first on a tie).</summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="templates">The visible templates.</param>
@@ -70,35 +78,62 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
 
         var calls = LogChain.CheckOf(call);
         var checks = calls.Select(TextCheck.Read).OfType<TextCheck>().ToList();
-        var (reported, definitions) = checks
-            .Select(check => (Check: check, Definitions: Definitions(check, calls, templates.Value)))
-            .Where(static candidate => candidate.Definitions.Count > 0)
-            .OrderBy(static candidate => candidate.Definitions.Count)
-            .FirstOrDefault();
-        if (reported?.Call == call)
-            Report(context, reported, definitions, checks.Where(check => check != reported && definitions.TrueForAll(check.IsPassedBy)));
+        var explained = Explained(checks, calls, templates.Value, context.CancellationToken);
+        if (explained.Count is 0 || explained[0].Check.Call != call)
+            return;
+
+        var reported = explained[0].Check;
+        var methods = explained.Skip(1).Aggregate(explained[0].Methods, static (methods, other) => methods.FindAll(other.Check.IsPassedBy));
+        if (methods.Count > MaxDefinitions)
+            ReportMany(context, reported, calls, methods);
+        else if (HaveDefinitions(methods))
+            Report(context, reported, methods, checks.Where(check => check != reported && methods.TrueForAll(check.IsPassedBy)));
     }
 
-    /// <summary>Returns the definitions that explain a text check.</summary>
-    /// <param name="check">The text check.</param>
-    /// <param name="calls">The calls of the check it is part of.</param>
+    /// <summary>Returns whether a test can match methods by their definitions: there is one at least, and each has a
+    /// definition that goes with those of the others.</summary>
+    /// <param name="methods">The methods.</param>
+    /// <returns><see langword="true"/> when it can.</returns>
+    private static bool HaveDefinitions(List<TemplateDefinition> methods)
+        => methods.Count > 0 && methods.TrueForAll(method => method.Usable && methods.TrueForAll(method.GoesWith));
+
+    /// <summary>Returns the text checks that log methods explain, each with those methods, the one with the fewest
+    /// first.</summary>
+    /// <param name="checks">The text checks of a check.</param>
+    /// <param name="calls">All calls of that check, each of which can leave out methods.</param>
     /// <param name="templates">The visible templates.</param>
-    /// <returns>One or two definitions, or none when the text check is not reported.</returns>
-    private static List<TemplateDefinition> Definitions(
-        TextCheck check, IReadOnlyList<IInvocationOperation> calls, ImmutableArray<TemplateDefinition> templates)
-    {
-        var explained = check.Explains(templates);
-        if (explained.Count > MaxDefinitions)
-            return [];
+    /// <param name="cancellationToken">A token to cancel the reads.</param>
+    /// <returns>The text checks.</returns>
+    private static List<(TextCheck Check, List<TemplateDefinition> Methods)> Explained(
+        List<TextCheck> checks, IReadOnlyList<IInvocationOperation> calls, ImmutableArray<TemplateDefinition> templates, CancellationToken cancellationToken)
+        => [.. checks
+            .Select(check => (Check: check, Methods: check.Explains(templates).Where(template => calls.All(call => RecordFilter.Admits(call, template, cancellationToken))).ToList()))
+            .Where(static candidate => candidate.Methods.Count > 0)
+            .OrderBy(static candidate => candidate.Methods.Count)];
 
-        // A method whose level or text the chain excludes logged none of the records the chain takes.
-        var definitions = explained
-            .Where(template => calls.All(call => LevelFilter.Admits(call, template.Level) && !TextCheck.Excludes(call, template)))
-            .ToList();
-        return definitions.TrueForAll(definition => definition.Usable && definitions.TrueForAll(definition.GoesWith)) ? definitions : [];
+    /// <summary>Reports a text check that more methods fit than the test can mean by it. Not when the rule does not know what
+    /// one of the other calls leaves out, as that call can say which line it is, and not when too few of the methods have a
+    /// definition to choose from.</summary>
+    /// <param name="context">The context of the invocation.</param>
+    /// <param name="check">The text check.</param>
+    /// <param name="calls">All calls of its check.</param>
+    /// <param name="methods">The methods.</param>
+    private static void ReportMany(
+        OperationAnalysisContext context, TextCheck check, IReadOnlyList<IInvocationOperation> calls, List<TemplateDefinition> methods)
+    {
+        var named = methods.FindAll(static method => method.Usable);
+        if (named.Count <= MaxDefinitions || !calls.All(call => RecordFilter.Reads(call, methods, context.CancellationToken)))
+            return;
+
+        context.ReportDiagnostic(Diagnostic.Create(
+            GeneratorDiagnostics.ManyMethods,
+            check.Location,
+            methods.Count,
+            string.Join(", ", named.Take(Examples).Select(static method => method.Display)),
+            OptIn(named)));
     }
 
-    /// <summary>Reports a text check.</summary>
+    /// <summary>Reports a text check that one or two definitions cover.</summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="check">The text check.</param>
     /// <param name="definitions">The definitions that explain it.</param>
@@ -115,19 +150,28 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
             Advice(definitions)));
     }
 
-    /// <summary>Returns the replacement the message names: the call, and the missing opt-in when a product assembly has
-    /// none.</summary>
+    /// <summary>Returns the replacement the message names: the call, the missing opt-in when a product assembly has none,
+    /// and for two definitions the choice between them, which only the author of the test can make.</summary>
     /// <param name="definitions">The definitions.</param>
     /// <returns>The advice.</returns>
     private static string Advice(List<TemplateDefinition> definitions)
     {
         var call = (definitions.Count > 1 ? "MatchingAny(" : "Matching(") + string.Join(", ", definitions.Select(static definition => definition.FieldDisplay)) + ")";
+        return call + OptIn(definitions) + (definitions.Count > 1 ? "; use Matching when the test means only one of them" : string.Empty);
+    }
+
+    /// <summary>Returns the opt-in that a message asks for: the attribute for each product assembly without generated
+    /// classes.</summary>
+    /// <param name="definitions">The definitions the message is about.</param>
+    /// <returns>The clause, or an empty string when each definition is there.</returns>
+    private static string OptIn(List<TemplateDefinition> definitions)
+    {
         var missing = definitions
             .Where(static definition => definition.GeneratedClass is null)
             .Select(static definition => "'" + definition.ProductName + "'")
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        return missing.Count is 0 ? call : call + ", after a GenerateLogDefinitions attribute for assembly " + string.Join(" and ", missing);
+        return missing.Count is 0 ? string.Empty : ", after a GenerateLogDefinitions attribute for assembly " + string.Join(" and ", missing);
     }
 
     /// <summary>Returns the property that names the generated definitions for the code fix.</summary>

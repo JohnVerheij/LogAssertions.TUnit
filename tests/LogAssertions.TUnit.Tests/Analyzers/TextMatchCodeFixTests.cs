@@ -44,8 +44,7 @@ internal sealed class TextMatchCodeFixTests
             cancellationToken);
 
     /// <summary>The other text checks of the same check that every matched template passes are removed, before and after the
-    /// reported one, also one that many templates pass and a code name. A text that is a value of the record stays, and so
-    /// does one that only some of the matched templates pass.</summary>
+    /// reported one, also one that many templates pass and a code name. A text that is a value of the record stays.</summary>
     /// <param name="cancellationToken">The test's token.</param>
     [Test]
     public Task Fix_RedundantTextChecks_AreRemoved(CancellationToken cancellationToken)
@@ -65,7 +64,7 @@ internal sealed class TextMatchCodeFixTests
                     .Matching(OrderLogLogDefinitions.Shipped).Containing("NYC", StringComparison.Ordinal);
                 await Assert.That(collector).HasLogged().Matching(OrderLogLogDefinitions.Received);
                 await Assert.That(collector).HasLogged().Matching(OrderLogLogDefinitions.StatusFailed);
-                await Assert.That(collector).HasLogged().MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable).Containing("order", StringComparison.OrdinalIgnoreCase);
+                await Assert.That(collector).HasLogged().Matching(OrderLogLogDefinitions.Declined);
                 """),
             TextMatchAnalyzerTests.Shop,
             cancellationToken);

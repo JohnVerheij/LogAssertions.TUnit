@@ -12,7 +12,15 @@ internal sealed class MethodDefinition
     /// <param name="level">The level, or <see langword="null"/> when the attribute sets none (a level parameter).</param>
     /// <param name="template">The message template, or <see langword="null"/> when the method has no message.</param>
     /// <param name="placeholderNames">The names of the placeholder values its records carry.</param>
-    internal MethodDefinition(string methodName, int eventId, string eventName, int? level, string? template, ImmutableArray<string> placeholderNames)
+    /// <param name="takesException">Whether the method has an exception parameter.</param>
+    internal MethodDefinition(
+        string methodName,
+        int eventId,
+        string eventName,
+        int? level,
+        string? template,
+        ImmutableArray<string> placeholderNames,
+        bool takesException)
     {
         MethodName = methodName;
         EventId = eventId;
@@ -20,6 +28,7 @@ internal sealed class MethodDefinition
         Level = level;
         Template = template;
         PlaceholderNames = placeholderNames;
+        TakesException = takesException;
     }
 
     /// <summary>The method name.</summary>
@@ -39,4 +48,8 @@ internal sealed class MethodDefinition
 
     /// <summary>The names of the placeholder values its records carry.</summary>
     internal ImmutableArray<string> PlaceholderNames { get; }
+
+    /// <summary>Whether the method has an exception parameter, or one whose type is not known: without one, none of its records
+    /// has an exception.</summary>
+    internal bool TakesException { get; }
 }

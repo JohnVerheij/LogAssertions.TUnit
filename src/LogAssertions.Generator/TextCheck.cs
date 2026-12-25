@@ -66,6 +66,12 @@ internal sealed class TextCheck
     /// <c>receiver.Name(arguments)</c>, a text is not a constant, or the comparison is not a constant or not ordinal.</returns>
     internal static TextCheck? Read(IInvocationOperation call) => Names.Contains(call.TargetMethod.Name) ? ReadTexts(call) : null;
 
+    /// <summary>Returns whether a call is a text check, or its opposite, that can be read.</summary>
+    /// <param name="call">A call of a check.</param>
+    /// <returns><see langword="true"/> when it can.</returns>
+    internal static bool Reads(IInvocationOperation call)
+        => (Names.Contains(call.TargetMethod.Name) || LogChain.Calls(call, Opposite)) && ReadTexts(call) is not null;
+
     /// <summary>Returns whether a call takes no record of a method: a <c>NotContaining</c> with a text that is in the
     /// static text of its template.</summary>
     /// <param name="call">A call of a check.</param>
@@ -79,11 +85,8 @@ internal sealed class TextCheck
     /// <returns>The check, or <see langword="null"/> (see <see cref="Read"/>).</returns>
     private static TextCheck? ReadTexts(IInvocationOperation call)
     {
-        if (!LogChain.IsFromAdapter(call.TargetMethod)
-            || call.Syntax is not InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: var name } })
-        {
+        if (NameOf(call) is not { } name)
             return null;
-        }
 
         var (values, comparison) = Arguments(call);
         var texts = values.Select(static value => value.ConstantValue.Value).OfType<string>().ToImmutableArray();
@@ -91,6 +94,15 @@ internal sealed class TextCheck
             ? new TextCheck(call, name, texts, ignoreCase: kind is OrdinalIgnoreCase)
             : null;
     }
+
+    /// <summary>Returns the name of a filter as the test writes it.</summary>
+    /// <param name="call">The call.</param>
+    /// <returns>The name, or <see langword="null"/> when the call is not of the adapter or not written as
+    /// <c>receiver.Name(arguments)</c>.</returns>
+    private static SimpleNameSyntax? NameOf(IInvocationOperation call)
+        => LogChain.IsFromAdapter(call.TargetMethod) && call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: var name } }
+            ? name
+            : null;
 
     /// <summary>Returns the texts and the comparison of a call: <c>Containing(text, comparison)</c> and its opposite take
     /// one text, the others <c>(comparison, texts)</c>.</summary>

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 
@@ -7,8 +8,18 @@ namespace LogAssertions.Generator;
 /// generated definition of it, when there is one.</summary>
 internal sealed class TemplateDefinition
 {
+    /// <summary>The key of the message template, which every record carries.</summary>
+    private const string TemplateKey = "{OriginalFormat}";
+
     /// <summary>The product assembly.</summary>
     private readonly IAssemblySymbol _product;
+
+    /// <summary>The keys of the values its records carry.</summary>
+    private readonly ImmutableArray<string> _keys;
+
+    /// <summary>Whether its records carry no other keys: not known for a product that the generator of
+    /// Microsoft.Extensions.Telemetry compiled (see <see cref="TypeDefinitions.RecordsShareKeys"/>).</summary>
+    private readonly bool _knowsKeys;
 
     /// <summary>The other product assemblies with a type whose generated class would have the same name.</summary>
     private readonly ImmutableArray<IAssemblySymbol> _rivals;
@@ -30,6 +41,9 @@ internal sealed class TemplateDefinition
     {
         _product = type.Product;
         _rivals = rivals;
+        _keys = method.PlaceholderNames;
+        _knowsKeys = type.RecordsShareKeys;
+        TakesException = method.TakesException;
         MethodName = method.MethodName;
         Level = method.Level;
         Display = type.TypeDisplay + "." + method.MethodName;
@@ -46,6 +60,9 @@ internal sealed class TemplateDefinition
 
     /// <summary>The level the attribute sets, or <see langword="null"/> for a method with a level parameter.</summary>
     internal int? Level { get; }
+
+    /// <summary>Whether a record of the method can have an exception.</summary>
+    internal bool TakesException { get; }
 
     /// <summary>The method, as a message names it.</summary>
     internal string Display { get; }
@@ -68,6 +85,18 @@ internal sealed class TemplateDefinition
 
     /// <summary>The generated class with the definition, or <see langword="null"/> when there is none.</summary>
     internal INamedTypeSymbol? GeneratedClass { get; }
+
+    /// <summary>Returns whether a record of the method can carry a value under a key.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="false"/> when none of its records does.</returns>
+    internal bool CanCarry(string key) => !_knowsKeys || Carries(key);
+
+    /// <summary>Returns whether the records of the method carry a value under a key, by its message and its
+    /// parameters.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="false"/> when none does, or when it is not known.</returns>
+    internal bool Carries(string key)
+        => _keys.Contains(key, StringComparer.Ordinal) || string.Equals(key, TemplateKey, StringComparison.Ordinal);
 
     /// <summary>Returns whether a project can have this definition when it opts in the product assembly of another one too: not
     /// when that assembly has a type whose generated class has the same name, as neither is generated then (LOGA003).</summary>

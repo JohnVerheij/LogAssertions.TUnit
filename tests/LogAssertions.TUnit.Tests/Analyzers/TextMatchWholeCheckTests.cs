@@ -1,0 +1,235 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using LogAssertions.Generator;
+using Microsoft.CodeAnalysis;
+
+namespace LogAssertions.TUnit.Tests.Analyzers;
+
+/// <summary>Tests for how <see cref="TextMatchAnalyzer"/> counts the log methods that fit a check: by all its texts, its
+/// property keys and its exception, and what it says when more than two fit (<c>LOGA008</c>).</summary>
+[Category("Analyzer")]
+[Timeout(120_000)]
+internal sealed class TextMatchWholeCheckTests
+{
+    /// <summary>A product whose log methods share their words, as those of a real one do.</summary>
+    private const string PlantSource = """
+        using System;
+        using Microsoft.Extensions.Logging;
+
+        [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Snippet")]
+
+        namespace Plant
+        {
+            internal static class LineLog
+            {
+                [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "{Operation} completed")]
+                internal static void Completed(ILogger logger, string operation) { }
+
+                [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Plan {PlanId} completed")]
+                internal static void PlanCompleted(ILogger logger, int planId) { }
+
+                [LoggerMessage(EventId = 3, Level = LogLevel.Information, Message = "Cycle completed in {Elapsed} ms: {Objects} objects, {Plans} plans")]
+                internal static void CycleCompleted(ILogger logger, int elapsed, int objects, int plans) { }
+
+                [LoggerMessage(EventId = 4, Level = LogLevel.Information, Message = "Scan completed in {Elapsed} ms: {Objects} objects")]
+                internal static void ScanCompleted(ILogger logger, int elapsed, int objects) { }
+
+                [LoggerMessage(EventId = 5, Level = LogLevel.Error, Message = "Connection to {Host} failed")]
+                internal static void ConnectionFailed(ILogger logger, Exception exception, string host) { }
+
+                [LoggerMessage(EventId = 6, Level = LogLevel.Error, Message = "Connection to {Host} failed, giving up")]
+                internal static void GaveUp(ILogger logger, string host) { }
+
+                [LoggerMessage(EventId = 7, Level = LogLevel.Error, Message = "{Operation} failed")]
+                internal static void Failed(ILogger logger, TimeoutException exception, string operation) { }
+
+                [LoggerMessage(EventId = 8, Level = LogLevel.Error, Message = "{Operation} failed at {Step}")]
+                internal static void StepFailed(ILogger logger, string operation, string step) { }
+
+                [LoggerMessage(EventId = 9, Level = LogLevel.Warning, Message = "Upload failed, will retry")]
+                internal static void UploadFailed(ILogger logger, Exception exception, int attempt) { }
+            }
+        }
+        """;
+
+    /// <summary>The opt-in of the product.</summary>
+    private const string OptIn = "[assembly: GenerateLogDefinitions(typeof(Plant.LineLog))]\n";
+
+    /// <summary>The product as metadata.</summary>
+    private static readonly Lazy<MetadataReference[]> PlantReference = new(static () => [AnalyzerHarness.Assembly("Plant", PlantSource)]);
+
+    /// <summary>Wraps a check in a test-like method.</summary>
+    /// <param name="check">The calls after <c>HasLogged()</c>.</param>
+    /// <returns>The source.</returns>
+    private static string Check(string check) => TextMatchAnalyzerTests.InMethod("await Assert.That(collector).HasLogged()." + check + ";")
+        .Replace(TextMatchAnalyzerTests.OptIn, OptIn, StringComparison.Ordinal);
+
+    /// <summary>The methods that fit the whole check are counted, not the ones that have its first text: another text, a
+    /// property key and an exception each leave out the methods that have none.</summary>
+    /// <param name="check">The marked check.</param>
+    /// <param name="definitions">The definitions the message names.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"Operation\", \"Scan\")", "Matching(LineLogLogDefinitions.Completed)")]
+    [Arguments("WithProperty(\"PlanId\", 7).{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}", "Matching(LineLogLogDefinitions.PlanCompleted)")]
+    [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"Objects\", static (int objects) => objects > 3)", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
+    [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"PlanId\", text.Length)", "Matching(LineLogLogDefinitions.PlanCompleted)")]
+    // A record without the key passes these too, so they leave out no method.
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", (string?)null)", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", static step => step is null)", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", Environment.GetEnvironmentVariable(\"STEP\"))", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).Containing(\"objects\", StringComparison.Ordinal).{|LOGA007:Containing(\"plans\", StringComparison.Ordinal)|}", "Matching(LineLogLogDefinitions.CycleCompleted)")]
+    [Arguments("Containing(\"objects\", StringComparison.Ordinal).Containing(\" ms\", StringComparison.Ordinal).{|LOGA007:Containing(\"Scan \", StringComparison.Ordinal)|}", "Matching(LineLogLogDefinitions.ScanCompleted)")]
+    [Arguments("AtLevel(LogLevel.Error).{|LOGA007:Containing(\"failed\", StringComparison.Ordinal)|}.WithProperty(\"Operation\", \"Scan\")", "MatchingAny(LineLogLogDefinitions.Failed, LineLogLogDefinitions.StepFailed); use Matching when the test means only one of them")]
+    [Arguments("AtLevel(LogLevel.Error).{|LOGA007:Containing(\"failed\", StringComparison.Ordinal)|}.WithProperty(\"Operation\", \"Scan\").WithException<TimeoutException>()", "Matching(LineLogLogDefinitions.Failed)")]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithException()", "Matching(LineLogLogDefinitions.ConnectionFailed)")]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithException(static exception => exception.HResult is 0)", "Matching(LineLogLogDefinitions.ConnectionFailed)")]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithExceptionMessage(\"refused\", StringComparison.Ordinal)", "Matching(LineLogLogDefinitions.ConnectionFailed)")]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithInnerException<TimeoutException>()", "Matching(LineLogLogDefinitions.ConnectionFailed)")]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithInnerExceptionMessage(\"refused\", StringComparison.Ordinal)", "Matching(LineLogLogDefinitions.ConnectionFailed)")]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithoutException()", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(text, \"a\")", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
+    // The level leaves out the method with the second text.
+    [Arguments("AtLevel(LogLevel.Information).{|LOGA007:ContainingAny(StringComparison.Ordinal, \"objects\", \"giving up\")|}", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
+    // A parameter that the message does not use is a value of the record too.
+    [Arguments("{|LOGA007:Containing(\"failed\", StringComparison.Ordinal)|}.WithProperty(\"attempt\", 2)", "Matching(LineLogLogDefinitions.UploadFailed)")]
+    [Arguments("{|LOGA007:Containing(\"giving up\", StringComparison.Ordinal)|}.WithProperty(\"{OriginalFormat}\", \"Connection to {Host} failed, giving up\")", "Matching(LineLogLogDefinitions.GaveUp)")]
+    public async Task Report_CountsTheWholeCheck(string check, string definitions, CancellationToken cancellationToken)
+    {
+        var diagnostics = await AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
+
+        await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).EndsWith(": match the definition with " + definitions, StringComparison.Ordinal);
+    }
+
+    /// <summary>With more than two methods the check does not say which line it means: the message gives their number and
+    /// names three of them, and there is no fix, as only the author can choose.</summary>
+    /// <param name="check">The marked check.</param>
+    /// <param name="methods">The start of the message.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("{|LOGA008:Containing(\"completed\", StringComparison.Ordinal)|}", "4 log methods, among them Plant.LineLog.Completed, Plant.LineLog.CycleCompleted, Plant.LineLog.PlanCompleted")]
+    [Arguments("AtLevel(LogLevel.Error).{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}", "4 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.GaveUp")]
+    [Arguments("{|LOGA008:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"Operation\", (string?)null)", "4 log methods, among them Plant.LineLog.Completed, Plant.LineLog.CycleCompleted, Plant.LineLog.PlanCompleted")]
+    [Arguments("AtAnyLevel(LogLevel.Error, LogLevel.Warning).{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}.NotContaining(\"giving up\", StringComparison.Ordinal)", "4 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.StepFailed")]
+    [Arguments("AtLevel(LogLevel.Error).{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}.WithoutException().Because(\"it stops\")", "4 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.GaveUp")]
+    [Arguments("{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}.WithException()", "3 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.UploadFailed")]
+    [Arguments("AtLeast(2).{|LOGA008:Containing(\"completed\", StringComparison.Ordinal)|}.Containing(\"Upload 5\", StringComparison.Ordinal)", "4 log methods, among them Plant.LineLog.Completed, Plant.LineLog.CycleCompleted, Plant.LineLog.PlanCompleted")]
+    [Arguments("{|LOGA008:ContainingAny(StringComparison.Ordinal, \"objects\", \"giving up\")|}", "3 log methods, among them Plant.LineLog.CycleCompleted, Plant.LineLog.GaveUp, Plant.LineLog.ScanCompleted")]
+    public async Task Report_ManyMethods_AsksForAChoice(string check, string methods, CancellationToken cancellationToken)
+    {
+        var diagnostics = await AnalyzerHarness.VerifyNoFixAsync(Check(check), PlantReference.Value, cancellationToken);
+
+        await Assert.That(diagnostics.Single().Severity).IsEqualTo(DiagnosticSeverity.Info);
+        await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture))
+            .IsEqualTo("The check fits " + methods + ": name the one the test means with Matching, or the ones with MatchingAny");
+    }
+
+    /// <summary>Silent when three or more methods have the text and another filter can say which line it is: one that the rule
+    /// does not read, or one with a value that is not a constant.</summary>
+    /// <param name="check">The check.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).Matching(new System.Text.RegularExpressions.Regex(\"^Scan \"))")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).ContainingAnywhere(\"Scan completed\", StringComparison.Ordinal)")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithCategory(\"Plant.ScanService\")")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithScopeProperty(\"PlanId\", 7)")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).Containing(text, StringComparison.Ordinal)")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).NotContaining(text, StringComparison.Ordinal)")]
+    [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtLevel((LogLevel)text.Length)")]
+    [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtAnyLevel(LogLevel.Error, (LogLevel)text.Length)")]
+    [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtAnyLevel(new LogLevel[text.Length])")]
+    [Arguments("Containing(\"failed\", StringComparison.Ordinal).WithProperty(text, \"a\")")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", static operation => operation is \"Scan\")")]
+    public Task Silent_ManyMethods_AnotherFilterCanTellThemApart(string check, CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
+
+    /// <summary>Methods that get no definition, here three overloads, cannot be named, so there is nothing to choose
+    /// from.</summary>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    public Task Silent_ManyMethodsWithoutDefinition(CancellationToken cancellationToken)
+    {
+        var product = AnalyzerHarness.Assembly("Plant", PlantSource
+            .Replace("void CycleCompleted(", "void Completed(", StringComparison.Ordinal)
+            .Replace("void ScanCompleted(", "void Completed(", StringComparison.Ordinal));
+
+        return AnalyzerHarness.VerifyAsync(Check("Containing(\"completed\", StringComparison.Ordinal)"), [product], cancellationToken);
+    }
+
+    /// <summary>Without an opt-in for the product the message asks for it, as that of <c>LOGA007</c> does.</summary>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    public async Task Report_ManyMethods_AsksForTheOptIn(CancellationToken cancellationToken)
+    {
+        var source = Check("{|LOGA008:Containing(\"completed\", StringComparison.Ordinal)|}").Replace(OptIn, string.Empty, StringComparison.Ordinal);
+
+        var diagnostics = await AnalyzerHarness.VerifyNoFixAsync(source, PlantReference.Value, cancellationToken);
+
+        await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture))
+            .EndsWith("or the ones with MatchingAny, after a GenerateLogDefinitions attribute for assembly 'Plant'", StringComparison.Ordinal);
+    }
+
+    /// <summary>Silent when the rest of the check leaves out every method with the text: another source logs the line, or a
+    /// value has one of the texts.</summary>
+    /// <param name="check">The check.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Batch\", 7)")]
+    [Arguments("Containing(\"giving up\", StringComparison.Ordinal).WithException()")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).AtLevel(LogLevel.Error)")]
+    [Arguments("Containing(\" failed\", StringComparison.Ordinal).Containing(\"Scan \", StringComparison.Ordinal)")]
+    public Task Silent_NoMethodFits(string check, CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
+
+    /// <summary>The fix matches the definition and keeps the property, and a second text that the definition covers
+    /// goes.</summary>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    public Task Fix_WholeCheck_KeepsTheValues(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyFixAsync(
+            Check("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.Containing(\"objects\", StringComparison.Ordinal).WithProperty(\"Plans\", 2)"),
+            AnalyzerHarness.Usings.Replace("Logging.Testing;\n", "Logging.Testing;\nusing Plant;\n", StringComparison.Ordinal)
+                + Check("Matching(LineLogLogDefinitions.CycleCompleted).WithProperty(\"Plans\", 2)"),
+            PlantReference.Value,
+            cancellationToken);
+
+    /// <summary>A parameter whose base type is in an assembly the test project does not reference can be an exception, so a
+    /// check on an exception does not leave out the method.</summary>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    public Task Report_ExceptionOfAnUnknownAssembly_IsCounted(CancellationToken cancellationToken)
+    {
+        var broker = AnalyzerHarness.Assembly("Broker", "namespace Broker { public class BrokerException : System.Exception { } }");
+        var product = AnalyzerHarness.Assembly(
+            "Plant",
+            PlantSource
+                .Replace("string host) { }\n\n        [LoggerMessage(EventId = 7", "string host, LostException lost) { }\n\n        [LoggerMessage(EventId = 7", StringComparison.Ordinal)
+                .Replace("internal static class LineLog", "internal sealed class LostException : Broker.BrokerException { }\n\n    internal static class LineLog", StringComparison.Ordinal),
+            broker);
+
+        return AnalyzerHarness.VerifyAsync(
+            Check("{|LOGA007:Containing(\"giving up\", StringComparison.Ordinal)|}.WithException()"), [product], cancellationToken);
+    }
+
+    /// <summary>The records of a product that the logging generator of Microsoft.Extensions.Telemetry compiled can carry keys
+    /// the method does not show (<c>[LogProperties]</c>), so a property key leaves out no method there. It can say which line
+    /// it is, though, so three or more methods are not reported unless each has the key.</summary>
+    /// <param name="check">The check, marked when it is reported.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", \"Scan\")")]
+    [Arguments("{|LOGA008:ContainingAny(StringComparison.Ordinal, \" failed at \", \" completed\", \"giving up\")|}.WithProperty(\"{OriginalFormat}\", \"{Operation} completed\")")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", \"Scan\")")]
+    public Task TelemetryProduct_KeysAreNotKnown(string check, CancellationToken cancellationToken)
+    {
+        var product = AnalyzerHarness.Assembly("Plant", PlantSource.Replace(
+            "internal static class LineLog\n    {",
+            "internal static class LineLog\n    {\n        internal static readonly Type Telemetry = typeof(LogPropertiesAttribute);\n",
+            StringComparison.Ordinal));
+
+        return AnalyzerHarness.VerifyAsync(Check(check), [product], cancellationToken);
+    }
+}

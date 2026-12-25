@@ -15,6 +15,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-26: analyzer rules for checks on the text of a log method
+
+This section describes the whole change since 0.19.0. Compared with 0.20.0-preview.1, `LOGA007` looks at every filter of the check, `LOGA008` is new, and the TUnit minimum went from 1.95.9 to 1.95.10.
+
+### Added
+
+- **`HasLogged().Containing("shipped to", StringComparison.Ordinal)`** on the text of a log method gets a suggestion, the analyzer rule `LOGA007` (info), to match the method's generated definition instead, and a code fix that writes it: `HasLogged().Matching(OrderServiceLogDefinitions.LogOrderShipped)`, or `MatchingAny(first, second)` when two methods fit the check, with the using directive where the file needs one. It reports `Containing`, `ContainingAll` and `ContainingAny` in a check that needs a match (`HasLogged()` and its shorthands, `WillLog(...)`, each step of `HasLoggedSequence()`), on a constant text, compared by `Ordinal` or `OrdinalIgnoreCase`, that is in the message template of a `[LoggerMessage]` method the project sees. The other filters of the check count too: a second text, a `WithProperty` key, an exception filter, a level and a `NotContaining` each leave out the methods that cannot log such a record. It leaves alone `HasNotLogged()`, every count that admits zero, and one code name such as `"GetOrderStatus"`, which a line often has from a value.
+- **`LOGA008`** (info) reports the same check when three or more log methods fit all of it, because it also passes when the line the test is about is missing and another of them is logged. The message says how many methods fit and names three. It has no code fix: only the author of the test knows which line it means. It is silent when another filter of the check, such as a category or a regular expression, can say which line it is.
+- **The severity of both rules** is a suggestion in the IDE that is not in build output. A `dotnet_analyzer_diagnostic.severity = warning` line makes them warnings, so a project with that line and `TreatWarningsAsErrors` fails on them until they are fixed or set back in `.editorconfig` (`dotnet_diagnostic.LOGA007.severity = suggestion`, and the same for `LOGA008`).
+- **`[assembly: GenerateLogDefinitions(typeof(OrderService))]`** in a test project that references a test-utilities assembly with the same attribute uses the classes generated there, when the utilities name the test project in `[InternalsVisibleTo]`, and generates only the ones that are not there. Info `LOGA006` at the attribute says which assembly they come from. Before, each such class gave warning `LOGA004`. A class there with other definitions than this project would generate still does: the utilities see other methods of the product, or were built against another build of it. Each build of the test project checks that for the types whose log methods it sees, so keep the attribute there. A class whose type is gone, or has no such method any more, is not checked.
+
+### Changed
+
+- **Generator warning `LOGA001`** says what to do about a method that stays `private`: match its records with `WithEventId`.
+- **The file names of the generated classes** have a hash of the namespace instead of the namespace (`OrderLogLogDefinitions.338709ac.g.cs`, before `Shop.Orders.OrderLogLogDefinitions.g.cs`), so that with `EmitCompilerGeneratedFiles` a long namespace no longer makes a path longer than the 260 characters many Windows tools take. The classes and their namespaces are the same.
+- **README: Analyzers** describes `LOGA007` and `LOGA008`, what they leave alone, when to undo the fix, and how to change their severity in `.editorconfig`.
+- **README: Generated definitions** says first which methods the generator sees, shows how several test projects share one set of definitions, and names the namespace of the generated classes and the order of `All`.
+- **README:** the section on loggers that keep nothing says why a factory in a `static readonly` field is not disposed in `[After(Class)]` when a tool runs the tests more than once in one process.
+- **`TUnit.Assertions`** and **`TUnit.Core`** minimum versions raised from 1.92.1 to 1.95.10.
+
+### Fixed
+
+- **Failure messages and dumps** threw the exception of a scope's own code, such as its enumerator or its `ToString()`, instead of reporting the failure when a listed record had such a scope. The scope line now names the type and the exception: `scope: QueryScope (not readable: NotSupportedException)`.
+
 ## [0.20.0-preview.1] - 2026-12-23: a definition suggested for a check on the text of a log method
 
 ### Added
@@ -554,7 +578,8 @@ Documentation-only release. No API or behavior change.
 - **Failure-message snapshot rendering** with 4-character level abbreviations matching the `Microsoft.Extensions.Logging` console formatter (`trce`, `dbug`, `info`, `warn`, `fail`, `crit`, `none`), indented `props:` line listing each record's structured properties (excluding the `{OriginalFormat}` entry, already implied by the message line), indented `scope:` line rendering each active scope's content as `key=value` pairs (or `ToString()` for opaque scopes), and indented `exception:` line with type name and message.
 - **`.And` / `.Or`** chaining via TUnit's `Assertion<T>` base class.
 
-[unreleased]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.20.0-preview.1...HEAD
+[unreleased]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.19.0...v0.20.0
 [0.20.0-preview.1]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.19.0...v0.20.0-preview.1
 [0.19.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/JohnVerheij/LogAssertions.TUnit/compare/v0.17.0...v0.18.0
