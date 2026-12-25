@@ -1263,8 +1263,11 @@ Left alone:
 - a check with texts from different templates when no template has them all: one of them is in a value, and the check does
   not say which;
 - a check that matches by identity already (`Matching(definition)`, `MatchingCall`, `WithEventId`, `WithEventName`,
-  `WithMessageTemplate`), or that has a filter the rule does not read (`MatchingAny`, `MatchingAll`, `Not`, `Where`,
-  `WithMessage`, `WithFilter`, `When`);
+  `WithMessageTemplate`, `WithProperty("{OriginalFormat}", ...)`), or that has a filter the rule does not read
+  (`MatchingAny`, `MatchingAll`, `Not`, `Where`, `WithMessage`, `WithFilter`, `When`);
+- a check with a `WithProperty` that a record without the key can pass, such as `WithProperty("Batch", (string?)null)`, when
+  no method that fits has the key. Next to a definition that check fails, because it tests nothing
+  ([details](#structured-state-property-filters));
 - a chain that is stored in a variable, passed on, or returned by a method or a lambda: the rest of it is not in view. The
   lambdas of `AssertAllAsync` and `ThenAnyOrder` are read, one of `ThenAnyOrder` when it is a single chain;
 - a text with a brace (`"{ready}"`) of a template without a placeholder: a method without parameters logs the doubled
@@ -1276,9 +1279,8 @@ The rule reads the templates, not the records of a test run, so a test can fail 
 - No record matches the definition: the line has the text from a value after all, and another method logged it. Undo the
   fix, and check the value with `WithProperty`, or keep the text check.
 - `WithProperty key "..." is carried by none of the ... record(s)`: a chain that matches a definition also checks its
-  property keys ([details](#structured-state-property-filters)). When the check takes a record without the key, as with
-  `null`, it passed before without testing anything: use a key the failure lists. Otherwise another method logged the
-  record, as above.
+  property keys ([details](#structured-state-property-filters)). Of the two methods the fix named, the test now matches the
+  one without the key: match the other one, or use a key the failure lists.
 
 A test of the wording itself needs the text too: add the definition in front of it,
 `.Matching(definition).Containing("...", StringComparison.Ordinal)`, and the rule leaves it alone.

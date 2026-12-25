@@ -8,9 +8,6 @@ namespace LogAssertions.Generator;
 /// generated definition of it, when there is one.</summary>
 internal sealed class TemplateDefinition
 {
-    /// <summary>The key of the message template, which every record carries.</summary>
-    private const string TemplateKey = "{OriginalFormat}";
-
     /// <summary>The product assembly.</summary>
     private readonly IAssemblySymbol _product;
 
@@ -96,8 +93,7 @@ internal sealed class TemplateDefinition
     /// parameters.</summary>
     /// <param name="key">The key.</param>
     /// <returns><see langword="false"/> when none does, or when it is not known.</returns>
-    internal bool Carries(string key)
-        => _keys.Contains(key, StringComparer.Ordinal) || string.Equals(key, TemplateKey, StringComparison.Ordinal);
+    internal bool Carries(string key) => _keys.Contains(key, StringComparer.Ordinal);
 
     /// <summary>Returns whether a project can have this definition when it opts in the product assembly of another one too: not
     /// when that assembly has a type whose generated class has the same name, as neither is generated then (LOGA003).</summary>

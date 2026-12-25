@@ -77,10 +77,11 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("WithProperty(\"PlanId\", 7).{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}", "Matching(LineLogLogDefinitions.PlanCompleted)")]
     [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"Objects\", static (int objects) => objects > 3)", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
     [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"PlanId\", text.Length)", "Matching(LineLogLogDefinitions.PlanCompleted)")]
+    [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"Operation\", text)", "Matching(LineLogLogDefinitions.Completed)")]
     // A record without the key passes these too, so they leave out no method.
-    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", (string?)null)", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
-    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", static step => step is null)", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
-    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", Environment.GetEnvironmentVariable(\"STEP\"))", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
+    [Arguments("{|LOGA007:Containing(\"objects\", StringComparison.Ordinal)|}.WithProperty(\"Plans\", (string?)null)", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
+    [Arguments("{|LOGA007:Containing(\"objects\", StringComparison.Ordinal)|}.WithProperty(\"Plans\", static plans => plans is null)", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
+    [Arguments("{|LOGA007:Containing(\"objects\", StringComparison.Ordinal)|}.WithProperty(\"Plans\", Environment.GetEnvironmentVariable(\"PLANS\"))", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).Containing(\"objects\", StringComparison.Ordinal).{|LOGA007:Containing(\"plans\", StringComparison.Ordinal)|}", "Matching(LineLogLogDefinitions.CycleCompleted)")]
     [Arguments("Containing(\"objects\", StringComparison.Ordinal).Containing(\" ms\", StringComparison.Ordinal).{|LOGA007:Containing(\"Scan \", StringComparison.Ordinal)|}", "Matching(LineLogLogDefinitions.ScanCompleted)")]
     [Arguments("AtLevel(LogLevel.Error).{|LOGA007:Containing(\"failed\", StringComparison.Ordinal)|}.WithProperty(\"Operation\", \"Scan\")", "MatchingAny(LineLogLogDefinitions.Failed, LineLogLogDefinitions.StepFailed); use Matching when the test means only one of them")]
@@ -96,7 +97,8 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("AtLevel(LogLevel.Information).{|LOGA007:ContainingAny(StringComparison.Ordinal, \"objects\", \"giving up\")|}", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
     // A parameter that the message does not use is a value of the record too.
     [Arguments("{|LOGA007:Containing(\"failed\", StringComparison.Ordinal)|}.WithProperty(\"attempt\", 2)", "Matching(LineLogLogDefinitions.UploadFailed)")]
-    [Arguments("{|LOGA007:Containing(\"giving up\", StringComparison.Ordinal)|}.WithProperty(\"{OriginalFormat}\", \"Connection to {Host} failed, giving up\")", "Matching(LineLogLogDefinitions.GaveUp)")]
+    // The generic form parses the value, so it takes no record without the key, not even for null.
+    [Arguments("{|LOGA007:Containing(\"objects\", StringComparison.Ordinal)|}.WithProperty<string>(\"Plans\", (string)null!)", "Matching(LineLogLogDefinitions.CycleCompleted)")]
     public async Task Report_CountsTheWholeCheck(string check, string definitions, CancellationToken cancellationToken)
     {
         var diagnostics = await AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
@@ -189,6 +191,29 @@ internal sealed class TextMatchWholeCheckTests
     public Task Silent_NoMethodFits(string check, CancellationToken cancellationToken)
         => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
 
+    /// <summary>Silent when a record without the key passes a property check and no method that fits has the key: next to a
+    /// definition that check fails, as it tests nothing.</summary>
+    /// <param name="check">The check.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("Containing(\"Connection to \", StringComparison.Ordinal).WithProperty(\"Step\", (string?)null)")]
+    [Arguments("Containing(\"Connection to \", StringComparison.Ordinal).WithProperty(\"Step\", static step => step is null)")]
+    [Arguments("Containing(\"Connection to \", StringComparison.Ordinal).WithProperty(\"Step\", Environment.GetEnvironmentVariable(\"STEP\"))")]
+    [Arguments("Containing(\"Connection to \", StringComparison.Ordinal).WithProperty(text, (string?)null)")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Step\", (string?)null)")]
+    public Task Silent_NoMethodHasTheKey(string check, CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
+
+    /// <summary>Silent when the check names the message template itself, as <c>WithMessageTemplate</c> does.</summary>
+    /// <param name="check">The check.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("Containing(\"giving up\", StringComparison.Ordinal).WithProperty(\"{OriginalFormat}\", \"Connection to {Host} failed, giving up\")")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"{OriginalFormat}\", \"{Operation} completed\")")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"{OriginalFormat}\", static template => template is \"{Operation} completed\")")]
+    public Task Silent_CheckNamesTheTemplate(string check, CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
+
     /// <summary>The fix matches the definition and keeps the property, and a second text that the definition covers
     /// goes.</summary>
     /// <param name="cancellationToken">The test's token.</param>
@@ -225,7 +250,7 @@ internal sealed class TextMatchWholeCheckTests
     /// <param name="check">The check, marked when it is reported.</param>
     /// <param name="cancellationToken">The test's token.</param>
     [Test]
-    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", text)")]
+    [Arguments("{|LOGA007:Containing(\"objects\", StringComparison.Ordinal)|}.WithProperty(\"Plans\", text)")]
     [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"PlanId\", count)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", text)")]
     public Task WithoutNullableAnnotations_TextCanBeNull(string check, CancellationToken cancellationToken)
@@ -250,12 +275,11 @@ internal sealed class TextMatchWholeCheckTests
 
     /// <summary>The records of a product that the logging generator of Microsoft.Extensions.Telemetry compiled can carry keys
     /// the method does not show (<c>[LogProperties]</c>), so a property key leaves out no method there. It can say which line
-    /// it is, though, so three or more methods are not reported unless each has the key.</summary>
+    /// it is, though, so three or more methods are not reported.</summary>
     /// <param name="check">The check, marked when it is reported.</param>
     /// <param name="cancellationToken">The test's token.</param>
     [Test]
     [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", \"Scan\")")]
-    [Arguments("{|LOGA008:ContainingAny(StringComparison.Ordinal, \" failed at \", \" completed\", \"giving up\")|}.WithProperty(\"{OriginalFormat}\", \"{Operation} completed\")")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", \"Scan\")")]
     public Task TelemetryProduct_KeysAreNotKnown(string check, CancellationToken cancellationToken)
     {

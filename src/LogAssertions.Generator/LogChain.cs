@@ -29,6 +29,9 @@ internal static class LogChain
     private static readonly ImmutableHashSet<string> PositiveAssertions =
         ImmutableHashSet.Create(StringComparer.Ordinal, "HasLoggedAssertion", "WillLogAssertion", SequenceAssertion);
 
+    /// <summary>The key of the message template, which every record of a <c>[LoggerMessage]</c> method has.</summary>
+    private const string TemplateKey = "{OriginalFormat}";
+
     /// <summary>The filters that already match by identity, and the ones that take a filter, a predicate over the record or
     /// its message, or a configurator, which can match by identity too.</summary>
     private static readonly ImmutableHashSet<string> IdentityOrOpaque = ImmutableHashSet.Create(
@@ -169,12 +172,14 @@ internal static class LogChain
         || (LowerBounds.Contains(call.TargetMethod.Name)
             && ConstantOf(call, call.TargetMethod.IsExtensionMethod ? 1 : 0) is not > 0);
 
-    /// <summary>Returns whether a call matches by identity already, or takes a filter the chain does not show.
-    /// <c>Matching</c> with a regular expression is a text check.</summary>
+    /// <summary>Returns whether a call matches by identity already, or takes a filter the chain does not show. A
+    /// <c>WithProperty</c> on the message template is a <c>WithMessageTemplate</c>; <c>Matching</c> with a regular expression is
+    /// a text check.</summary>
     /// <param name="call">The call.</param>
     /// <returns><see langword="true"/> for such a call.</returns>
     private static bool IsIdentityOrOpaque(IInvocationOperation call)
         => IdentityOrOpaque.Contains(call.TargetMethod.Name)
+        || (Calls(call, RecordFilter.PropertyFilter) && ConstantOf(call, 0) is string key && string.Equals(key, TemplateKey, StringComparison.Ordinal))
         || (Calls(call, "Matching") && string.Equals(call.TargetMethod.Parameters[0].Type.Name, "LogDefinition", StringComparison.Ordinal));
 
     /// <summary>Returns the value of an argument.</summary>

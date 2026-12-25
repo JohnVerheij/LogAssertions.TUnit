@@ -14,7 +14,7 @@ internal static class RecordFilter
     private const string FilterType = "LogAssertionBase";
 
     /// <summary>The filter that asks for a property.</summary>
-    private const string PropertyFilter = "WithProperty";
+    internal const string PropertyFilter = "WithProperty";
 
     /// <summary>The filters that ask for an exception.</summary>
     private static readonly ImmutableHashSet<string> ExceptionFilters = ImmutableHashSet.Create(
@@ -46,13 +46,26 @@ internal static class RecordFilter
         || TextCheck.Reads(call)
         || ReadsValues(call, methods, cancellationToken);
 
+    /// <summary>Returns whether a call can stay next to the definitions of methods. A record without the key passes a
+    /// <c>WithProperty</c> that expects <see langword="null"/>, but next to a definition that check fails when no record of the
+    /// definition has the key, as it then tests nothing.</summary>
+    /// <param name="call">A call of the check.</param>
+    /// <param name="methods">The methods whose definitions the check would match.</param>
+    /// <param name="cancellationToken">A token to cancel the lookup of a value's type.</param>
+    /// <returns><see langword="false"/> for a <c>WithProperty</c> that a record without the key can pass, when none of the
+    /// methods has the key or the key is not a constant.</returns>
+    internal static bool GoesWithDefinitions(IInvocationOperation call, List<TemplateDefinition> methods, CancellationToken cancellationToken)
+        => !LogChain.Calls(call, PropertyFilter)
+        || NeedsTheKey(call, cancellationToken) is true
+        || (LogChain.ConstantOf(call, 0) is string key && methods.Exists(method => method.CanCarry(key)));
+
     /// <summary>Returns whether a record of a method can have the property or the exception a call asks for.</summary>
     /// <param name="call">A call of the check.</param>
     /// <param name="template">The method.</param>
     /// <param name="cancellationToken">A token to cancel the lookup of a value's type.</param>
     /// <returns>Whether a record can have it; <see langword="true"/> for a call that asks for neither.</returns>
     private static bool AdmitsValues(IInvocationOperation call, TemplateDefinition template, CancellationToken cancellationToken)
-        => string.Equals(call.TargetMethod.Name, PropertyFilter, StringComparison.Ordinal)
+        => LogChain.Calls(call, PropertyFilter)
             ? LogChain.ConstantOf(call, 0) is not string key || template.CanCarry(key) || NeedsTheKey(call, cancellationToken) is not true
             : template.TakesException || !ExceptionFilters.Contains(call.TargetMethod.Name);
 
@@ -64,31 +77,31 @@ internal static class RecordFilter
     /// which of the methods have it, or when a record can do without. A check on the type or the message of an exception can
     /// be about one of the methods, so it gives <see langword="false"/>.</returns>
     private static bool ReadsValues(IInvocationOperation call, List<TemplateDefinition> methods, CancellationToken cancellationToken)
-        => string.Equals(call.TargetMethod.Name, PropertyFilter, StringComparison.Ordinal)
+        => LogChain.Calls(call, PropertyFilter)
             ? LogChain.ConstantOf(call, 0) is string key
                 && NeedsTheKey(call, cancellationToken) is { } needed
                 && (!needed || methods.TrueForAll(method => method.Carries(key)))
             : PresenceFilters.Contains(call.TargetMethod.Name) && call.TargetMethod is { IsGenericMethod: false, Parameters.IsEmpty: true };
 
-    /// <summary>Returns whether a <c>WithProperty</c> takes only records with the key. One that expects
-    /// <see langword="null"/> takes a record without it too.</summary>
+    /// <summary>Returns whether a <c>WithProperty</c> takes only records with the key. The generic forms do: they parse the
+    /// value of the record. One that expects the text <see langword="null"/> takes a record without the key too.</summary>
     /// <param name="call">The call.</param>
     /// <param name="cancellationToken">A token to cancel the lookup of a value's type.</param>
-    /// <returns>Whether it does, or <see langword="null"/> when the call does not show it: a value that can be
-    /// <see langword="null"/> (in code without nullable annotations, any value of a reference type), or a predicate on the
-    /// text of the value, which gets <see langword="null"/> for a record without the key. A predicate on a parsed value is not
-    /// asked about such a record.</returns>
+    /// <returns>Whether it does, or <see langword="null"/> when the call does not show it: a text that can be
+    /// <see langword="null"/> (in code without nullable annotations, any text that is not a constant), or a predicate on the
+    /// text of the value, which gets <see langword="null"/> for a record without the key.</returns>
     private static bool? NeedsTheKey(IInvocationOperation call, CancellationToken cancellationToken)
     {
-        if (call.TargetMethod.Parameters[1].Type.TypeKind is TypeKind.Delegate)
-            return call.TargetMethod.IsGenericMethod ? true : null;
+        if (call.TargetMethod.IsGenericMethod)
+            return true;
 
         var value = LogChain.ArgumentOf(call, 1);
         if (value.ConstantValue.HasValue)
             return value.ConstantValue.Value is not null;
 
-        return value.Type!.IsValueType || value.SemanticModel!.GetTypeInfo(value.Syntax, cancellationToken).Nullability.FlowState is NullableFlowState.NotNull
-            ? true
-            : null;
+        return call.TargetMethod.Parameters[1].Type.SpecialType is SpecialType.System_String
+            && value.SemanticModel!.GetTypeInfo(value.Syntax, cancellationToken).Nullability.FlowState is NullableFlowState.NotNull
+                ? true
+                : null;
     }
 }

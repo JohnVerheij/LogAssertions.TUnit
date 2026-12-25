@@ -83,11 +83,23 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
             return;
 
         var reported = explained[0].Check;
-        var methods = explained.Skip(1).Aggregate(explained[0].Methods, static (methods, other) => methods.FindAll(other.Check.IsPassedBy));
+        var methods = Fitting(explained, calls, context.CancellationToken);
         if (methods.Count > MaxDefinitions)
             ReportMany(context, reported, calls, methods);
         else if (HaveDefinitions(methods))
             Report(context, reported, methods, checks.Where(check => check != reported && methods.TrueForAll(check.IsPassedBy)));
+    }
+
+    /// <summary>Returns the methods that fit all text checks that log methods explain.</summary>
+    /// <param name="explained">Those checks.</param>
+    /// <param name="calls">All calls of the check they are in.</param>
+    /// <param name="cancellationToken">A token to cancel the reads.</param>
+    /// <returns>The methods, or none when another call cannot stay next to their definitions.</returns>
+    private static List<TemplateDefinition> Fitting(
+        List<(TextCheck Check, List<TemplateDefinition> Methods)> explained, IReadOnlyList<IInvocationOperation> calls, CancellationToken cancellationToken)
+    {
+        var methods = explained.Skip(1).Aggregate(explained[0].Methods, static (methods, other) => methods.FindAll(other.Check.IsPassedBy));
+        return calls.All(call => RecordFilter.GoesWithDefinitions(call, methods, cancellationToken)) ? methods : [];
     }
 
     /// <summary>Returns whether a test can match methods by their definitions: there is one at least, and each has a
