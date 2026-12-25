@@ -87,7 +87,13 @@ internal sealed class TemplateDefinition
     /// the compiled product does not show (see <see cref="MethodPlaceholders"/>), so the name without it is enough.</summary>
     /// <param name="key">The key.</param>
     /// <returns><see langword="false"/> when none of its records does.</returns>
-    internal bool CanCarry(string key) => !_knowsKeys || Carries(key) || Carries(MethodPlaceholders.WithoutAt(key));
+    internal bool CanCarry(string key) => !Lacks(key) || Carries(MethodPlaceholders.WithoutAt(key));
+
+    /// <summary>Returns whether the records of the method carry no value under exactly this key, as far as the compiled product
+    /// shows.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="false"/> when they do, or when it is not known which keys they have.</returns>
+    internal bool Lacks(string key) => _knowsKeys && !Carries(key);
 
     /// <summary>Returns whether the records of the method carry a value under a key, by its message and its
     /// parameters.</summary>

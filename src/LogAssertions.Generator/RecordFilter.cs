@@ -35,7 +35,8 @@ internal static class RecordFilter
 
     /// <summary>Returns whether <see cref="Admits"/> knows which methods a call leaves out: not for a filter it does not read,
     /// such as a category, a scope, a regular expression, or the type or the message of an exception, nor for a level, a text
-    /// or a key that is not a constant.</summary>
+    /// or a key that is not a constant, nor for a <c>ContainingAny</c> that only some of the methods pass by their
+    /// templates.</summary>
     /// <param name="call">A call of the check.</param>
     /// <param name="methods">The methods it does not leave out.</param>
     /// <param name="cancellationToken">A token to cancel the lookup of a value's type.</param>
@@ -43,7 +44,7 @@ internal static class RecordFilter
     internal static bool Reads(IInvocationOperation call, List<TemplateDefinition> methods, CancellationToken cancellationToken)
         => !string.Equals(call.TargetMethod.ContainingType.Name, FilterType, StringComparison.Ordinal)
         || LevelFilter.Reads(call)
-        || TextCheck.Reads(call)
+        || TextCheck.Reads(call, methods)
         || ReadsValues(call, methods, cancellationToken);
 
     /// <summary>Returns whether a call can stay next to the definitions of methods. A record without the key passes a
@@ -57,7 +58,7 @@ internal static class RecordFilter
     internal static bool GoesWithDefinitions(IInvocationOperation call, List<TemplateDefinition> methods, CancellationToken cancellationToken)
         => !LogChain.Calls(call, PropertyFilter)
         || NeedsTheKey(call, cancellationToken) is true
-        || (LogChain.ConstantOf(call, 0) is string key && methods.Exists(method => method.CanCarry(key)));
+        || (LogChain.ConstantOf(call, 0) is string key && !methods.TrueForAll(method => method.Lacks(key)));
 
     /// <summary>Returns whether a record of a method can have the property or the exception a call asks for.</summary>
     /// <param name="call">A call of the check.</param>
@@ -88,8 +89,9 @@ internal static class RecordFilter
     /// <param name="call">The call.</param>
     /// <param name="cancellationToken">A token to cancel the lookup of a value's type.</param>
     /// <returns>Whether it does, or <see langword="null"/> when the call does not show it: a text that can be
-    /// <see langword="null"/> (in code without nullable annotations, any text that is not a constant), or a predicate on the
-    /// text of the value, which gets <see langword="null"/> for a record without the key.</returns>
+    /// <see langword="null"/>, also after a conversion to <see langword="string"/> (in code without nullable annotations, any
+    /// text that is not a constant), or a predicate on the text of the value, which gets <see langword="null"/> for a record
+    /// without the key.</returns>
     private static bool? NeedsTheKey(IInvocationOperation call, CancellationToken cancellationToken)
     {
         if (call.TargetMethod.IsGenericMethod)
@@ -99,8 +101,10 @@ internal static class RecordFilter
         if (value.ConstantValue.HasValue)
             return value.ConstantValue.Value is not null;
 
+        var model = value.SemanticModel!;
         return call.TargetMethod.Parameters[1].Type.SpecialType is SpecialType.System_String
-            && value.SemanticModel!.GetTypeInfo(value.Syntax, cancellationToken).Nullability.FlowState is NullableFlowState.NotNull
+            && model.GetNullableContext(value.Syntax.SpanStart).AnnotationsEnabled()
+            && model.GetTypeInfo(value.Syntax, cancellationToken).ConvertedNullability.FlowState is NullableFlowState.NotNull
                 ? true
                 : null;
     }

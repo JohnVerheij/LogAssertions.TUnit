@@ -66,11 +66,21 @@ internal sealed class TextCheck
     /// <c>receiver.Name(arguments)</c>, a text is not a constant, or the comparison is not a constant or not ordinal.</returns>
     internal static TextCheck? Read(IInvocationOperation call) => Names.Contains(call.TargetMethod.Name) ? ReadTexts(call) : null;
 
-    /// <summary>Returns whether a call is a text check, or its opposite, that can be read.</summary>
+    /// <summary>Returns whether a call is a text check, or its opposite, that can be read, and that does not tell the methods
+    /// apart that are left: each of them passes it by its template, or none does and its texts are in values.</summary>
     /// <param name="call">A call of a check.</param>
-    /// <returns><see langword="true"/> when it can.</returns>
-    internal static bool Reads(IInvocationOperation call)
-        => (Names.Contains(call.TargetMethod.Name) || LogChain.Calls(call, Opposite)) && ReadTexts(call) is not null;
+    /// <param name="methods">The methods that are left.</param>
+    /// <returns><see langword="false"/> for any other call, and for a <c>ContainingAny</c> with a text of some of the methods
+    /// and one that no template has: it can be about the first ones only.</returns>
+    internal static bool Reads(IInvocationOperation call, List<TemplateDefinition> methods)
+        => (Names.Contains(call.TargetMethod.Name) || LogChain.Calls(call, Opposite))
+        && ReadTexts(call) is { } check
+        && (methods.TrueForAll(check.IsPassedBy) || !methods.Exists(check.IsPassedBy));
+
+    /// <summary>Returns a check per text of a <c>ContainingAll</c>, as each of them says something about the line.</summary>
+    /// <returns>The checks; none for a check with one text, or with a choice between texts.</returns>
+    internal IEnumerable<TextCheck> Parts()
+        => _any || _texts.Length is 1 ? [] : _texts.Select(text => new TextCheck(Call, _name, [text], _ignoreCase));
 
     /// <summary>Returns whether a call takes no record of a method: a <c>NotContaining</c> with a text that is in the
     /// static text of its template.</summary>

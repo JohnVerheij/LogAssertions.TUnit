@@ -95,6 +95,9 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(text, \"a\")", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
     // The level leaves out the method with the second text.
     [Arguments("AtLevel(LogLevel.Information).{|LOGA007:ContainingAny(StringComparison.Ordinal, \"objects\", \"giving up\")|}", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
+    // Each text of a ContainingAll counts, also next to one that is in a value.
+    [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.ContainingAll(StringComparison.Ordinal, \"Scan \", \"42\")", "Matching(LineLogLogDefinitions.ScanCompleted)")]
+    [Arguments("ContainingAll(StringComparison.Ordinal, \"giving up\", \"db01\").{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}", "Matching(LineLogLogDefinitions.GaveUp)")]
     // A parameter that the message does not use is a value of the record too.
     [Arguments("{|LOGA007:Containing(\"failed\", StringComparison.Ordinal)|}.WithProperty(\"attempt\", 2)", "Matching(LineLogLogDefinitions.UploadFailed)")]
     // The generic form parses the value, so it takes no record without the key, not even for null.
@@ -119,6 +122,7 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("AtLevel(LogLevel.Error).{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}.WithoutException().Because(\"it stops\")", "4 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.GaveUp")]
     [Arguments("{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}.WithException()", "3 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.UploadFailed")]
     [Arguments("AtLeast(2).{|LOGA008:Containing(\"completed\", StringComparison.Ordinal)|}.Containing(\"Upload 5\", StringComparison.Ordinal)", "4 log methods, among them Plant.LineLog.Completed, Plant.LineLog.CycleCompleted, Plant.LineLog.PlanCompleted")]
+    [Arguments("{|LOGA008:Containing(\"completed\", StringComparison.Ordinal)|}.ContainingAny(StringComparison.Ordinal, \"Upload 5\", \"Upload 6\")", "4 log methods, among them Plant.LineLog.Completed, Plant.LineLog.CycleCompleted, Plant.LineLog.PlanCompleted")]
     [Arguments("{|LOGA008:ContainingAny(StringComparison.Ordinal, \"objects\", \"giving up\")|}", "3 log methods, among them Plant.LineLog.CycleCompleted, Plant.LineLog.GaveUp, Plant.LineLog.ScanCompleted")]
     public async Task Report_ManyMethods_AsksForAChoice(string check, string methods, CancellationToken cancellationToken)
     {
@@ -140,6 +144,7 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithScopeProperty(\"PlanId\", 7)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).Containing(text, StringComparison.Ordinal)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).NotContaining(text, StringComparison.Ordinal)")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).ContainingAny(StringComparison.Ordinal, \"Scan \", \"Nightly run\")")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtLevel((LogLevel)text.Length)")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtAnyLevel(LogLevel.Error, (LogLevel)text.Length)")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtAnyLevel(new LogLevel[text.Length])")]
@@ -179,6 +184,42 @@ internal sealed class TextMatchWholeCheckTests
             .EndsWith("or the ones with MatchingAny, after a GenerateLogDefinitions attribute for assembly 'Plant'", StringComparison.Ordinal);
     }
 
+    /// <summary>Silent when an extension member of the test goes on with the assertion: it can add a count that admits
+    /// zero.</summary>
+    /// <param name="member">The use of the member.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("NotAtAll()")]
+    [Arguments("Absent")]
+    public Task Silent_ExtensionMemberOfTheTest(string member, CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(
+            Check("Containing(\"Plan \", StringComparison.Ordinal)." + member) + """
+
+                public static class Counts
+                {
+                    extension(HasLoggedAssertion assertion)
+                    {
+                        public HasLoggedAssertion NotAtAll() => assertion.Never();
+
+                        public HasLoggedAssertion Absent => assertion.Never();
+                    }
+                }
+                """,
+            PlantReference.Value,
+            cancellationToken);
+
+    /// <summary>Silent when the methods are of two products that have a class of the same name: with an opt-in for both,
+    /// neither gets its definitions, so there is no choice to make.</summary>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    public Task Silent_ManyMethodsOfRivals(CancellationToken cancellationToken)
+    {
+        var source = Check("Containing(\"completed\", StringComparison.Ordinal)").Replace(OptIn, string.Empty, StringComparison.Ordinal);
+        MetadataReference[] products = [AnalyzerHarness.Assembly("Plant", PlantSource), AnalyzerHarness.Assembly("Warehouse", PlantSource)];
+
+        return AnalyzerHarness.VerifyAsync(source, products, cancellationToken);
+    }
+
     /// <summary>Silent when the rest of the check leaves out every method with the text: another source logs the line, or a
     /// value has one of the texts.</summary>
     /// <param name="check">The check.</param>
@@ -188,6 +229,7 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("Containing(\"giving up\", StringComparison.Ordinal).WithException()")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).AtLevel(LogLevel.Error)")]
     [Arguments("Containing(\" failed\", StringComparison.Ordinal).Containing(\"Scan \", StringComparison.Ordinal)")]
+    [Arguments("Containing(\" failed\", StringComparison.Ordinal).ContainingAll(StringComparison.Ordinal, \"Scan \", \"42\")")]
     public Task Silent_NoMethodFits(string check, CancellationToken cancellationToken)
         => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
 
@@ -201,6 +243,7 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("Containing(\"Connection to \", StringComparison.Ordinal).WithProperty(\"Step\", Environment.GetEnvironmentVariable(\"STEP\"))")]
     [Arguments("Containing(\"Connection to \", StringComparison.Ordinal).WithProperty(text, (string?)null)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Step\", (string?)null)")]
+    [Arguments("Containing(\"will retry\", StringComparison.Ordinal).WithProperty(\"@attempt\", (string?)null)")]
     public Task Silent_NoMethodHasTheKey(string check, CancellationToken cancellationToken)
         => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
 
@@ -248,13 +291,39 @@ internal sealed class TextMatchWholeCheckTests
     /// with one leaves out no method: a record without the key passes a check for <see langword="null"/>. A number always has
     /// a value.</summary>
     /// <param name="check">The check, marked when it is reported.</param>
+    /// <param name="definitions">The definitions the message names, or none for a check that is not reported.</param>
     /// <param name="cancellationToken">The test's token.</param>
     [Test]
-    [Arguments("{|LOGA007:Containing(\"objects\", StringComparison.Ordinal)|}.WithProperty(\"Plans\", text)")]
-    [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"PlanId\", count)")]
-    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", text)")]
-    public Task WithoutNullableAnnotations_TextCanBeNull(string check, CancellationToken cancellationToken)
-        => AnalyzerHarness.VerifyAsync("#nullable disable\n" + Check(check), PlantReference.Value, cancellationToken);
+    [Arguments("{|LOGA007:Containing(\"objects\", StringComparison.Ordinal)|}.WithProperty(\"Plans\", text)", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted)")]
+    [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"PlanId\", count)", "Matching(LineLogLogDefinitions.PlanCompleted)")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", text)", null)]
+    public async Task WithoutNullableAnnotations_TextCanBeNull(string check, string? definitions, CancellationToken cancellationToken)
+    {
+        // With the warnings alone the compiler follows the nulls it sees, but the type of a parameter says nothing.
+        foreach (var directive in (string[])["#nullable disable\n", "#nullable disable annotations\n"])
+        {
+            var diagnostics = await AnalyzerHarness.VerifyAsync(directive + Check(check), PlantReference.Value, cancellationToken);
+
+            if (definitions is not null)
+                await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).Contains("definition with " + definitions, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A value that a conversion turns into a <see langword="string"/> can be <see langword="null"/> after it.</summary>
+    /// <param name="conversion">The return type of the conversion.</param>
+    /// <param name="definitions">The definitions the message names.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("string?", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted)")]
+    [Arguments("string", "Matching(LineLogLogDefinitions.CycleCompleted)")]
+    public async Task ConvertedText_CanBeNullAsItsConversionSays(string conversion, string definitions, CancellationToken cancellationToken)
+    {
+        var header = $"\npublic readonly struct Header {{ public static implicit operator {conversion}(Header header) => \"2\"; }}";
+        var diagnostics = await AnalyzerHarness.VerifyAsync(
+            Check("{|LOGA007:Containing(\"objects\", StringComparison.Ordinal)|}.WithProperty(\"Plans\", new Header())") + header, PlantReference.Value, cancellationToken);
+
+        await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).Contains("definition with " + definitions, StringComparison.Ordinal);
+    }
 
     /// <summary>A compiled product does not show the <c>@</c> of a parameter that is written with one, and its records can
     /// have it in the key. So a key with an <c>@</c> does not leave out a method that has the name without it.</summary>

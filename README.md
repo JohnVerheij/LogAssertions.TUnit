@@ -1230,8 +1230,8 @@ What the rule reports:
   method has every text; for `ContainingAny`, every text is in the template of a method, and the fix names those methods.
 - **A check that one or two methods fit.** The other filters of the check count too. Each of these leaves out the methods
   that cannot log such a record:
-  - another text of the check, when a method that the filters below leave has it in its template. Any other text is a value,
-    such as `"NYC"`, and leaves out nothing;
+  - another text of the check, also one of a `ContainingAll`, when a method that the filters below leave has it in its
+    template. Any other text is a value, such as `"NYC"`, and leaves out nothing;
   - `WithProperty("OrderId", ...)`: the methods that log no value of that name. It leaves out nothing when a record without the
     key can pass, as with a value that can be `null` (any `string` that is not a constant, where nullable annotations are off)
     or a predicate on the text of the value, nor for a product that the logging generator of `Microsoft.Extensions.Telemetry`
@@ -1266,10 +1266,11 @@ Left alone:
   `WithMessageTemplate`, `WithProperty("{OriginalFormat}", ...)`), or that has a filter the rule does not read
   (`MatchingAny`, `MatchingAll`, `Not`, `Where`, `WithMessage`, `WithFilter`, `When`);
 - a check with a `WithProperty` that a record without the key can pass, such as `WithProperty("Batch", (string?)null)`, when
-  no method that fits has the key. Next to a definition that check fails, because it tests nothing
-  ([details](#structured-state-property-filters));
-- a chain that is stored in a variable, passed on, or returned by a method or a lambda: the rest of it is not in view. The
-  lambdas of `AssertAllAsync` and `ThenAnyOrder` are read, one of `ThenAnyOrder` when it is a single chain;
+  no method that fits has the key, or the key is not a constant. Next to a definition without the key that check fails,
+  because it tests nothing ([details](#structured-state-property-filters));
+- a chain that is stored in a variable, passed on, returned by a method or a lambda, or continued with an extension member
+  of the test: the rest of it is not in view. The lambdas of `AssertAllAsync` and `ThenAnyOrder` are read, one of
+  `ThenAnyOrder` when it is a single chain;
 - a text with a brace (`"{ready}"`) of a template without a placeholder: a method without parameters logs the doubled
   braces of its template (`{{ready}}`);
 - a method that gets no definition (`LOGA002`, `LOGA003`, `LOGA004`).
@@ -1279,8 +1280,8 @@ The rule reads the templates, not the records of a test run, so a test can fail 
 - No record matches the definition: the line has the text from a value after all, and another method logged it. Undo the
   fix, and check the value with `WithProperty`, or keep the text check.
 - `WithProperty key "..." is carried by none of the ... record(s)`: a chain that matches a definition also checks its
-  property keys ([details](#structured-state-property-filters)). Of the two methods the fix named, the test now matches the
-  one without the key: match the other one, or use a key the failure lists.
+  property keys ([details](#structured-state-property-filters)). When the fix named two methods, the test may now match the
+  one without the key: match the other one. Otherwise another method logged the record, as above.
 
 A test of the wording itself needs the text too: add the definition in front of it,
 `.Matching(definition).Containing("...", StringComparison.Ordinal)`, and the rule leaves it alone.
@@ -1311,9 +1312,11 @@ when another filter of the check can say which line it is:
 - one that the rule does not read: a regular expression (`Matching(regex)`), `ContainingAnywhere`, a category or a logger
   name, a scope, the type or the message of an exception (`WithException<TimeoutException>()`), or a predicate on the text
   of a value (`WithProperty("Operation", value => value is "Export")`);
-- one with a text, a level or a key that is not a constant, or a value that can be `null`;
-- `WithProperty` on the records of a product that the logging generator of `Microsoft.Extensions.Telemetry` compiled, unless
-  every method logs a value of that name.
+- one with a text, a level or a key that is not a constant, or a value that may or may not be `null`. A check for `null`
+  itself says nothing about the line: every line without the key passes it;
+- a `ContainingAny` with a text of some of the methods and one that is in no template;
+- `WithProperty` for a value on the records of a product that the logging generator of `Microsoft.Extensions.Telemetry`
+  compiled, unless every method logs a value of that name.
 
 ### Configuring the rules
 

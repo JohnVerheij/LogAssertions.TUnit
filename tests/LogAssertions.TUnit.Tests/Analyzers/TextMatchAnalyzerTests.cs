@@ -118,6 +118,7 @@ internal sealed class TextMatchAnalyzerTests
     [Arguments("await Assert.That(collector).WillLog(TimeSpan.FromSeconds(1)).{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|};", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}.WithProperty(\"OrderId\", 42).Because(\"it ships\");", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("var record = await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}.Once().GetMatch().ConfigureAwait(false);", "Matching(OrderLogLogDefinitions.Shipped)")]
+    [Arguments("var record = Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}.GetMatch().Result;", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}.And.HasNotLogged().Containing(\"declined\", StringComparison.Ordinal);", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).AssertAllAsync(c => c.HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}, c => c.HasNotLogged().AtLevel(LogLevel.Error));", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).AssertAllAsync(c => { return c.HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}; });", "Matching(OrderLogLogDefinitions.Shipped)")]

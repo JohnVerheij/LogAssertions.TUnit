@@ -24,9 +24,9 @@ namespace LogAssertions.Generator;
 /// the chain is not in view as a whole (see <see cref="LogChain"/>). A check gets one report, on the text check that the
 /// fewest templates explain.</para>
 /// <para>A log method fits when its template has the text, and no other call of the check leaves out its records (see
-/// <see cref="RecordFilter"/>). Another text of the check, when a method has it, leaves only the methods that have both; a
-/// text that no method has is in a value. Silent when each text is in a method and none has them all: one of them is in a
-/// value then, and the check does not say which.</para>
+/// <see cref="RecordFilter"/>). Another text of the check, also one of a <c>ContainingAll</c>, leaves only the methods that
+/// have both, when a method has it; a text that no method has is in a value. Silent when each text is in a method and none
+/// has them all: one of them is in a value then, and the check does not say which.</para>
 /// <para>The properties of the diagnostic name the generated classes and definitions the code fix writes; without them
 /// there is no fix. The additional locations are the other text checks of the same check that the definitions make
 /// redundant.</para>
@@ -83,22 +83,27 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
             return;
 
         var reported = explained[0].Check;
-        var methods = Fitting(explained, calls, context.CancellationToken);
+        var parts = Explained(checks.SelectMany(static check => check.Parts()), calls, templates.Value, context.CancellationToken);
+        var methods = Fitting(explained[0].Methods, explained.Skip(1).Concat(parts), calls, context.CancellationToken);
         if (methods.Count > MaxDefinitions)
             ReportMany(context, reported, calls, methods);
         else if (HaveDefinitions(methods))
             Report(context, reported, methods, checks.Where(check => check != reported && methods.TrueForAll(check.IsPassedBy)));
     }
 
-    /// <summary>Returns the methods that fit all text checks that log methods explain.</summary>
-    /// <param name="explained">Those checks.</param>
+    /// <summary>Returns the methods that fit all texts that log methods explain.</summary>
+    /// <param name="candidates">The methods of one text check.</param>
+    /// <param name="others">The other text checks that log methods explain, each with its methods.</param>
     /// <param name="calls">All calls of the check they are in.</param>
     /// <param name="cancellationToken">A token to cancel the reads.</param>
     /// <returns>The methods, or none when another call cannot stay next to their definitions.</returns>
     private static List<TemplateDefinition> Fitting(
-        List<(TextCheck Check, List<TemplateDefinition> Methods)> explained, IReadOnlyList<IInvocationOperation> calls, CancellationToken cancellationToken)
+        List<TemplateDefinition> candidates,
+        IEnumerable<(TextCheck Check, List<TemplateDefinition> Methods)> others,
+        IReadOnlyList<IInvocationOperation> calls,
+        CancellationToken cancellationToken)
     {
-        var methods = explained.Skip(1).Aggregate(explained[0].Methods, static (methods, other) => methods.FindAll(other.Check.IsPassedBy));
+        var methods = others.Aggregate(candidates, static (methods, other) => methods.FindAll(other.Check.IsPassedBy));
         return calls.All(call => RecordFilter.GoesWithDefinitions(call, methods, cancellationToken)) ? methods : [];
     }
 
@@ -107,7 +112,13 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
     /// <param name="methods">The methods.</param>
     /// <returns><see langword="true"/> when it can.</returns>
     private static bool HaveDefinitions(List<TemplateDefinition> methods)
-        => methods.Count > 0 && methods.TrueForAll(method => method.Usable && methods.TrueForAll(method.GoesWith));
+        => methods.Count > 0 && methods.TrueForAll(method => IsAChoice(method, methods));
+
+    /// <summary>Returns whether a method has a definition that goes with those of the others.</summary>
+    /// <param name="method">The method.</param>
+    /// <param name="methods">All the methods.</param>
+    /// <returns><see langword="true"/> when it has.</returns>
+    private static bool IsAChoice(TemplateDefinition method, List<TemplateDefinition> methods) => method.Usable && methods.TrueForAll(method.GoesWith);
 
     /// <summary>Returns the text checks that log methods explain, each with those methods, the one with the fewest
     /// first.</summary>
@@ -117,7 +128,7 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
     /// <param name="cancellationToken">A token to cancel the reads.</param>
     /// <returns>The text checks.</returns>
     private static List<(TextCheck Check, List<TemplateDefinition> Methods)> Explained(
-        List<TextCheck> checks, IReadOnlyList<IInvocationOperation> calls, ImmutableArray<TemplateDefinition> templates, CancellationToken cancellationToken)
+        IEnumerable<TextCheck> checks, IReadOnlyList<IInvocationOperation> calls, ImmutableArray<TemplateDefinition> templates, CancellationToken cancellationToken)
         => [.. checks
             .Select(check => (Check: check, Methods: check.Explains(templates).Where(template => calls.All(call => RecordFilter.Admits(call, template, cancellationToken))).ToList()))
             .Where(static candidate => candidate.Methods.Count > 0)
@@ -125,7 +136,7 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
 
     /// <summary>Reports a text check that more methods fit than the test can mean by it. Not when the rule does not know what
     /// one of the other calls leaves out, as that call can say which line it is, and not when too few of the methods have a
-    /// definition to choose from.</summary>
+    /// definition to choose from, one that goes with those of the others.</summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="check">The text check.</param>
     /// <param name="calls">All calls of its check.</param>
@@ -133,7 +144,7 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
     private static void ReportMany(
         OperationAnalysisContext context, TextCheck check, IReadOnlyList<IInvocationOperation> calls, List<TemplateDefinition> methods)
     {
-        var named = methods.FindAll(static method => method.Usable);
+        var named = methods.FindAll(method => IsAChoice(method, methods));
         if (named.Count <= MaxDefinitions || !calls.All(call => RecordFilter.Reads(call, methods, context.CancellationToken)))
             return;
 

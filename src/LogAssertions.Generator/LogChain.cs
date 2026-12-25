@@ -55,11 +55,11 @@ internal static class LogChain
     internal static bool Calls(IInvocationOperation call, string name)
         => string.Equals(call.TargetMethod.Name, name, StringComparison.Ordinal);
 
-    /// <summary>Returns whether a method is one of the package's.</summary>
-    /// <param name="method">The method.</param>
+    /// <summary>Returns whether a member is one of the package's.</summary>
+    /// <param name="member">The method or the property.</param>
     /// <returns><see langword="true"/> when LogAssertions.TUnit declares it.</returns>
-    internal static bool IsFromAdapter(IMethodSymbol method)
-        => string.Equals(method.ContainingAssembly.Name, AdapterAssembly, StringComparison.Ordinal);
+    internal static bool IsFromAdapter(ISymbol member)
+        => string.Equals(member.ContainingAssembly.Name, AdapterAssembly, StringComparison.Ordinal);
 
     /// <summary>
     /// Returns the calls of the check that <paramref name="filter"/> belongs to, in the order they are written, when the
@@ -106,7 +106,7 @@ internal static class LogChain
     /// <param name="calls">Receives the calls.</param>
     /// <returns>Whether the chain ends in view: it is awaited, continued with <c>And</c> or <c>Or</c>, or the result of a
     /// lambda for a method of the package. A chain that is stored, passed on or returned, also by another lambda, can get a
-    /// count elsewhere.</returns>
+    /// count elsewhere, and so can one that an extension member of the test goes on with.</returns>
     private static bool ReadUp(IInvocationOperation filter, List<IInvocationOperation> calls)
     {
         IOperation current = filter;
@@ -120,28 +120,35 @@ internal static class LogChain
             else if (parent is IInvocationOperation call && call.Instance == current)
             {
                 if (!IsPartOfChain(call.TargetMethod))
-                    return true;
+                    return !IsAssertion(current);
 
                 calls.Add(call);
                 current = call;
             }
             else
             {
-                return EndsInView(parent);
+                return EndsInView(parent, current);
             }
         }
     }
 
     /// <summary>Returns whether a chain ends where it is written, by the operation that takes it.</summary>
     /// <param name="parent">The operation, or <see langword="null"/> when none does.</param>
-    /// <returns><see langword="true"/> for an <see langword="await"/>, for <c>And</c> or <c>Or</c>, and for the result of a
-    /// lambda for a method of the package.</returns>
-    private static bool EndsInView(IOperation? parent) => parent switch
+    /// <param name="chain">The chain.</param>
+    /// <returns><see langword="true"/> for an <see langword="await"/>, for <c>And</c> or <c>Or</c>, for a property of
+    /// anything but the assertion, and for the result of a lambda for a method of the package.</returns>
+    private static bool EndsInView(IOperation? parent, IOperation chain) => parent switch
     {
-        IAwaitOperation or IPropertyReferenceOperation => true,
+        IAwaitOperation => true,
+        IPropertyReferenceOperation { Property: var property } => IsPartOfChain(property) || !IsAssertion(chain),
         IReturnOperation or IExpressionStatementOperation => IsInLambdaOfPackage(parent),
         _ => false,
     };
+
+    /// <summary>Returns whether a chain is still the assertion, so that what comes next can add a filter or a count.</summary>
+    /// <param name="chain">The chain.</param>
+    /// <returns><see langword="false"/> for a task or a record, such as the result of <c>GetMatch()</c>.</returns>
+    private static bool IsAssertion(IOperation chain) => PositiveAssertions.Contains(chain.Type!.Name);
 
     /// <summary>Returns the calls of the step of a sequence that <paramref name="filter"/> is in.</summary>
     /// <param name="calls">The calls of the chain.</param>
@@ -213,12 +220,12 @@ internal static class LogChain
         _ => [],
     };
 
-    /// <summary>Returns whether a method can be a link of a chain: the package declares it, or TUnit's assertions do
-    /// (<c>Because</c>).</summary>
-    /// <param name="method">The method.</param>
-    /// <returns><see langword="true"/> for such a method.</returns>
-    private static bool IsPartOfChain(IMethodSymbol method)
-        => IsFromAdapter(method) || string.Equals(method.ContainingAssembly.Name, TUnitAssertionsAssembly, StringComparison.Ordinal);
+    /// <summary>Returns whether a member can be a link of a chain: the package declares it, or TUnit's assertions do
+    /// (<c>Because</c>, <c>And</c>).</summary>
+    /// <param name="member">The method or the property.</param>
+    /// <returns><see langword="true"/> for such a member.</returns>
+    private static bool IsPartOfChain(ISymbol member)
+        => IsFromAdapter(member) || string.Equals(member.ContainingAssembly.Name, TUnitAssertionsAssembly, StringComparison.Ordinal);
 
     /// <summary>Returns whether an operation is the result of a lambda that is an argument of a method of the package, which
     /// takes the chain as it is.</summary>
