@@ -20,6 +20,9 @@ internal static class RecordFilter
     private static readonly ImmutableHashSet<string> ExceptionFilters = ImmutableHashSet.Create(
         StringComparer.Ordinal, "WithException", "WithExceptionMessage", "WithInnerException", "WithInnerExceptionMessage");
 
+    /// <summary>The filters that only ask whether there is an exception, in the form without a type or a predicate.</summary>
+    private static readonly ImmutableHashSet<string> PresenceFilters = ImmutableHashSet.Create(StringComparer.Ordinal, "WithException", "WithoutException");
+
     /// <summary>Returns whether a record of a method can pass a call: <see langword="false"/> for a level the method does not
     /// log at, for a <c>NotContaining</c> with a text of its template, for a property key none of its records carries, and for
     /// a check on an exception when it takes none.</summary>
@@ -31,7 +34,8 @@ internal static class RecordFilter
         => LevelFilter.Admits(call, template.Level) && !TextCheck.Excludes(call, template) && AdmitsValues(call, template, cancellationToken);
 
     /// <summary>Returns whether <see cref="Admits"/> knows which methods a call leaves out: not for a filter it does not read,
-    /// such as a category, a scope or a regular expression, nor for a level, a text or a key that is not a constant.</summary>
+    /// such as a category, a scope, a regular expression, or the type or the message of an exception, nor for a level, a text
+    /// or a key that is not a constant.</summary>
     /// <param name="call">A call of the check.</param>
     /// <param name="methods">The methods it does not leave out.</param>
     /// <param name="cancellationToken">A token to cancel the lookup of a value's type.</param>
@@ -56,22 +60,24 @@ internal static class RecordFilter
     /// <param name="call">A call of the check.</param>
     /// <param name="methods">The methods it does not leave out.</param>
     /// <param name="cancellationToken">A token to cancel the lookup of a value's type.</param>
-    /// <returns><see langword="true"/> for a check on an exception, and for a property when it is known which of the methods
-    /// have it, or when a record can do without.</returns>
+    /// <returns><see langword="true"/> for a check that there is an exception, or none, and for a property when it is known
+    /// which of the methods have it, or when a record can do without. A check on the type or the message of an exception can
+    /// be about one of the methods, so it gives <see langword="false"/>.</returns>
     private static bool ReadsValues(IInvocationOperation call, List<TemplateDefinition> methods, CancellationToken cancellationToken)
         => string.Equals(call.TargetMethod.Name, PropertyFilter, StringComparison.Ordinal)
             ? LogChain.ConstantOf(call, 0) is string key
                 && NeedsTheKey(call, cancellationToken) is { } needed
                 && (!needed || methods.TrueForAll(method => method.Carries(key)))
-            : ExceptionFilters.Contains(call.TargetMethod.Name) || string.Equals(call.TargetMethod.Name, "WithoutException", StringComparison.Ordinal);
+            : PresenceFilters.Contains(call.TargetMethod.Name) && call.TargetMethod is { IsGenericMethod: false, Parameters.IsEmpty: true };
 
     /// <summary>Returns whether a <c>WithProperty</c> takes only records with the key. One that expects
     /// <see langword="null"/> takes a record without it too.</summary>
     /// <param name="call">The call.</param>
     /// <param name="cancellationToken">A token to cancel the lookup of a value's type.</param>
     /// <returns>Whether it does, or <see langword="null"/> when the call does not show it: a value that can be
-    /// <see langword="null"/>, or a predicate on the text of the value, which gets <see langword="null"/> for a record without
-    /// the key. A predicate on a parsed value is not asked about such a record.</returns>
+    /// <see langword="null"/> (in code without nullable annotations, any value of a reference type), or a predicate on the
+    /// text of the value, which gets <see langword="null"/> for a record without the key. A predicate on a parsed value is not
+    /// asked about such a record.</returns>
     private static bool? NeedsTheKey(IInvocationOperation call, CancellationToken cancellationToken)
     {
         if (call.TargetMethod.Parameters[1].Type.TypeKind is TypeKind.Delegate)
@@ -81,6 +87,8 @@ internal static class RecordFilter
         if (value.ConstantValue.HasValue)
             return value.ConstantValue.Value is not null;
 
-        return value.SemanticModel!.GetTypeInfo(value.Syntax, cancellationToken).Nullability.FlowState is NullableFlowState.MaybeNull ? null : true;
+        return value.Type!.IsValueType || value.SemanticModel!.GetTypeInfo(value.Syntax, cancellationToken).Nullability.FlowState is NullableFlowState.NotNull
+            ? true
+            : null;
     }
 }

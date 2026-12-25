@@ -142,6 +142,11 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtAnyLevel(LogLevel.Error, (LogLevel)text.Length)")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtAnyLevel(new LogLevel[text.Length])")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).WithProperty(text, \"a\")")]
+    [Arguments("Containing(\"failed\", StringComparison.Ordinal).WithException<TimeoutException>()")]
+    [Arguments("Containing(\"failed\", StringComparison.Ordinal).WithException(static exception => exception is TimeoutException)")]
+    [Arguments("Containing(\"failed\", StringComparison.Ordinal).WithExceptionMessage(\"timed out\", StringComparison.Ordinal)")]
+    [Arguments("Containing(\"failed\", StringComparison.Ordinal).WithInnerException<TimeoutException>()")]
+    [Arguments("Containing(\"failed\", StringComparison.Ordinal).WithInnerExceptionMessage(\"timed out\", StringComparison.Ordinal)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", static operation => operation is \"Scan\")")]
     public Task Silent_ManyMethods_AnotherFilterCanTellThemApart(string check, CancellationToken cancellationToken)
         => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
@@ -212,6 +217,35 @@ internal sealed class TextMatchWholeCheckTests
 
         return AnalyzerHarness.VerifyAsync(
             Check("{|LOGA007:Containing(\"giving up\", StringComparison.Ordinal)|}.WithException()"), [product], cancellationToken);
+    }
+
+    /// <summary>A test without nullable annotations does not show that a <see langword="string"/> has a value, so a property
+    /// with one leaves out no method: a record without the key passes a check for <see langword="null"/>. A number always has
+    /// a value.</summary>
+    /// <param name="check">The check, marked when it is reported.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", text)")]
+    [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"PlanId\", count)")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", text)")]
+    public Task WithoutNullableAnnotations_TextCanBeNull(string check, CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync("#nullable disable\n" + Check(check), PlantReference.Value, cancellationToken);
+
+    /// <summary>A compiled product does not show the <c>@</c> of a parameter that is written with one, and its records can
+    /// have it in the key. So a key with an <c>@</c> does not leave out a method that has the name without it.</summary>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    public async Task Report_KeyWithAt_CountsTheMethodThatCanHaveIt(CancellationToken cancellationToken)
+    {
+        var product = AnalyzerHarness.Assembly("Plant", PlantSource
+            .Replace("int attempt", "int @attempt", StringComparison.Ordinal)
+            .Replace("failed at {Step}", "failed at {@Attempt}", StringComparison.Ordinal)
+            .Replace("string step", "string attempt", StringComparison.Ordinal));
+
+        var diagnostics = await AnalyzerHarness.VerifyAsync(
+            Check("{|LOGA007:Containing(\"failed\", StringComparison.Ordinal)|}.WithProperty(\"@attempt\", 2)"), [product], cancellationToken);
+
+        await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).Contains("Matching(LineLogLogDefinitions.UploadFailed)", StringComparison.Ordinal);
     }
 
     /// <summary>The records of a product that the logging generator of Microsoft.Extensions.Telemetry compiled can carry keys

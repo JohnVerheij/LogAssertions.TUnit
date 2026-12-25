@@ -86,10 +86,11 @@ internal sealed class TemplateDefinition
     /// <summary>The generated class with the definition, or <see langword="null"/> when there is none.</summary>
     internal INamedTypeSymbol? GeneratedClass { get; }
 
-    /// <summary>Returns whether a record of the method can carry a value under a key.</summary>
+    /// <summary>Returns whether a record of the method can carry a value under a key. A key can start with an <c>@</c> that
+    /// the compiled product does not show (see <see cref="MethodPlaceholders"/>), so the name without it is enough.</summary>
     /// <param name="key">The key.</param>
     /// <returns><see langword="false"/> when none of its records does.</returns>
-    internal bool CanCarry(string key) => !_knowsKeys || Carries(key);
+    internal bool CanCarry(string key) => !_knowsKeys || Carries(key) || Carries(MethodPlaceholders.WithoutAt(key));
 
     /// <summary>Returns whether the records of the method carry a value under a key, by its message and its
     /// parameters.</summary>

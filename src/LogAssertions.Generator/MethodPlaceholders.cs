@@ -210,6 +210,6 @@ internal static class MethodPlaceholders
     /// <summary>Returns a placeholder name without a leading <c>@</c>.</summary>
     /// <param name="name">The name.</param>
     /// <returns>The name without the <c>@</c>.</returns>
-    private static string WithoutAt(string name)
+    internal static string WithoutAt(string name)
         => name.Length > 0 && name[0] is '@' ? name.Substring(1) : name;
 }

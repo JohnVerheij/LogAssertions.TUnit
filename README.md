@@ -1233,8 +1233,9 @@ What the rule reports:
   - another text of the check, when a method that the filters below leave has it in its template. Any other text is a value,
     such as `"NYC"`, and leaves out nothing;
   - `WithProperty("OrderId", ...)`: the methods that log no value of that name. It leaves out nothing when a record without the
-    key can pass, as with `null` or a predicate on the text of the value, nor for a product that the logging generator of
-    `Microsoft.Extensions.Telemetry` compiled, whose records can have more keys than the method shows;
+    key can pass, as with a value that can be `null` (any `string` that is not a constant, where nullable annotations are off)
+    or a predicate on the text of the value, nor for a product that the logging generator of `Microsoft.Extensions.Telemetry`
+    compiled, whose records can have more keys than the method shows;
   - `WithException(...)`, `WithExceptionMessage(...)` and the two for an inner exception: the methods without an exception
     parameter. The type of the exception is not compared;
   - a constant level filter, such as `AtLevel(LogLevel.Error)`: the methods that log at another level;
@@ -1306,7 +1307,8 @@ What `LOGA007` leaves alone, this rule does too. It is also silent when fewer th
 when another filter of the check can say which line it is:
 
 - one that the rule does not read: a regular expression (`Matching(regex)`), `ContainingAnywhere`, a category or a logger
-  name, a scope, or a predicate on the text of a value (`WithProperty("Operation", value => value is "Export")`);
+  name, a scope, the type or the message of an exception (`WithException<TimeoutException>()`), or a predicate on the text
+  of a value (`WithProperty("Operation", value => value is "Export")`);
 - one with a text, a level or a key that is not a constant, or a value that can be `null`;
 - `WithProperty` on the records of a product that the logging generator of `Microsoft.Extensions.Telemetry` compiled, unless
   every method logs a value of that name.
