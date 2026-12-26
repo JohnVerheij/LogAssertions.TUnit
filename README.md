@@ -1322,7 +1322,8 @@ when another filter of the check can say which line it is:
 - a code name or a text without a letter or digit that some of the methods have, such as
   `Containing("GetOrderStatus", StringComparison.Ordinal)`, or a text that is compared by culture;
 - `WithProperty` for a value on the records of a product that the logging generator of `Microsoft.Extensions.Telemetry`
-  compiled, unless every method logs a value of that name and type.
+  compiled, unless the message of every method names a value like that (`{Operation}`), of the same type. A value that a
+  message does not name can have another key there (`[TagName]`).
 
 ### Configuring the rules
 

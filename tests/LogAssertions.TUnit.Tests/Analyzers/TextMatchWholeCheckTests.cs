@@ -454,4 +454,31 @@ internal sealed class TextMatchWholeCheckTests
 
         return AnalyzerHarness.VerifyAsync(Check(check), [product], cancellationToken);
     }
+
+    /// <summary>In the records of a product that the generator of Microsoft.Extensions.Telemetry compiled, a value has the name
+    /// that the message gives it. One that the message does not name can have another key, which the product does not show: a
+    /// check on it can say which line it is, so three methods with such a value are reported only when each message names
+    /// it.</summary>
+    /// <param name="telemetry">Whether that generator compiled the product.</param>
+    /// <param name="message">What the message of the third method says of the value.</param>
+    /// <param name="check">The check, marked when it is reported.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments(true, "of {Plan}", "{|LOGA008:Containing(\"Exported\", StringComparison.Ordinal)|}.WithProperty(\"Plan\", 2)")]
+    [Arguments(true, "of { Plan }", "{|LOGA008:Containing(\"Exported\", StringComparison.Ordinal)|}.WithProperty(\"Plan\", 2)")]
+    [Arguments(true, "of a plan", "Containing(\"Exported\", StringComparison.Ordinal).WithProperty(\"Plan\", 2)")]
+    [Arguments(false, "of a plan", "{|LOGA008:Containing(\"Exported\", StringComparison.Ordinal)|}.WithProperty(\"Plan\", 2)")]
+    public Task ManyMethods_ValueTheMessageDoesNotName_CanHaveAnotherKey(bool telemetry, string message, string check, CancellationToken cancellationToken)
+    {
+        var product = AnalyzerHarness.Assembly("Plant", PlantSource.Replace(
+            "internal static class LineLog\n    {",
+            "internal static class LineLog\n    {\n"
+                + (telemetry ? "        internal static readonly Type Telemetry = typeof(LogPropertiesAttribute);\n" : "")
+                + "        [LoggerMessage(901, LogLevel.Information, \"Exported {Plan} as text\")] internal static void ExportedText(ILogger logger, int Plan) { }\n"
+                + "        [LoggerMessage(902, LogLevel.Information, \"Exported {Plan} as a table\")] internal static void ExportedTable(ILogger logger, int Plan) { }\n"
+                + "        [LoggerMessage(903, LogLevel.Information, \"Exported a picture " + message + "\")] internal static void ExportedPicture(ILogger logger, int Plan) { }\n",
+            StringComparison.Ordinal));
+
+        return AnalyzerHarness.VerifyAsync(Check(check), [product], cancellationToken);
+    }
 }

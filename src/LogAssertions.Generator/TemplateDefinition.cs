@@ -12,7 +12,9 @@ internal sealed class TemplateDefinition
     /// <summary>The product assembly.</summary>
     private readonly IAssemblySymbol _product;
 
-    /// <summary>The values its records carry: the key of each, and the type of its parameter.</summary>
+    /// <summary>The values its records are known to carry: the key of each, and the type of its parameter. With the generator
+    /// of Microsoft.Extensions.Telemetry these are the ones the template names. It can log any other one under another key
+    /// (<c>[TagName]</c>), which the compiled product does not show.</summary>
     private readonly ImmutableArray<(string Name, ITypeSymbol Type)> _values;
 
     /// <summary>Whether its records carry no other keys: not known for a product that the generator of
@@ -39,8 +41,8 @@ internal sealed class TemplateDefinition
     {
         _product = type.Product;
         _rivals = rivals;
-        _values = method.Placeholders;
         _knowsKeys = type.RecordsShareKeys;
+        _values = _knowsKeys ? method.Placeholders : NamedByTheTemplate(method);
         TakesException = method.TakesException;
         MethodName = method.MethodName;
         Level = method.Level;
@@ -101,6 +103,16 @@ internal sealed class TemplateDefinition
     /// <param name="key">The key.</param>
     /// <returns>The type, or <see langword="null"/> when none carries one, or when it is not known.</returns>
     internal ITypeSymbol? TypeOf(string key) => _values.FirstOrDefault(value => string.Equals(value.Name, key, StringComparison.Ordinal)).Type;
+
+    /// <summary>Returns the values of a method that its template names, compiled by the generator of
+    /// Microsoft.Extensions.Telemetry: their key is the name in the template, also with a <c>[TagName]</c>.</summary>
+    /// <param name="method">The method.</param>
+    /// <returns>These values.</returns>
+    private static ImmutableArray<(string Name, ITypeSymbol Type)> NamedByTheTemplate(MethodDefinition method)
+    {
+        var names = MethodPlaceholders.TemplateNames(method.Template, trim: true);
+        return method.Placeholders.RemoveAll(value => !names.Contains(value.Name));
+    }
 
     /// <summary>Returns whether the records of the method carry a value under a key.</summary>
     /// <param name="key">The key.</param>
