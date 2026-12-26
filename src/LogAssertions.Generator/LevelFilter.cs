@@ -48,6 +48,14 @@ internal static class LevelFilter
         return set is not { } constant || admits(logged, constant);
     }
 
+    /// <summary>Returns whether a call is a level filter whose levels are all constants.</summary>
+    /// <param name="call">A call of the check.</param>
+    /// <returns><see langword="true"/> for such a filter.</returns>
+    internal static bool Reads(IInvocationOperation call)
+        => LogChain.Calls(call, "AtAnyLevel")
+            ? LogChain.ElementsOf(call, 0) is { Length: > 0 } levels && levels.All(static level => level.ConstantValue.HasValue)
+            : Filters.ContainsKey(call.TargetMethod.Name) && LogChain.ConstantOf(call, 0) is not null;
+
     /// <summary>Returns whether a record at a level can pass a list of levels.</summary>
     /// <param name="levels">The levels, each <see langword="null"/> when it is not a constant; empty when the call does not
     /// show them.</param>

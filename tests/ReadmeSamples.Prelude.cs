@@ -159,6 +159,12 @@ public static partial class OrderService
     /// <param name="city">The destination.</param>
     [LoggerMessage(EventId = 1202, Level = LogLevel.Information, Message = "Order {OrderId} shipped to {City}")]
     public static partial void LogOrderShipped(ILogger logger, int orderId, string city);
+
+    /// <summary>Logs a finished export.</summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="exportId">The export.</param>
+    [LoggerMessage(EventId = 1203, Level = LogLevel.Information, Message = "Export {ExportId} completed")]
+    public static partial void LogExportCompleted(ILogger logger, int exportId);
 }
 
 /// <summary>An exception of a transport the code under test uses.</summary>

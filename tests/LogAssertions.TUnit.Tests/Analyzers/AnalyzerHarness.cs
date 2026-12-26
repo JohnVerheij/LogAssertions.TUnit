@@ -202,7 +202,7 @@ internal static class AnalyzerHarness
             throw new InvalidOperationException("The snippet does not compile: " + string.Join('\n', errors) + "\n" + await TextAsync(document, cancellationToken));
 
         var diagnostics = await compilation.WithAnalyzers([new TextMatchAnalyzer()]).GetAllDiagnosticsAsync(cancellationToken);
-        return [.. diagnostics.Where(static d => d.Id is "LOGA007" or "AD0001").OrderBy(static d => d.Location.SourceSpan.Start)];
+        return [.. diagnostics.Where(static d => d.Id is "AD0001" || d.Id.StartsWith("LOGA", StringComparison.Ordinal)).OrderBy(static d => d.Location.SourceSpan.Start)];
     }
 
     /// <summary>Adds a project with the snippet, and what the generator writes for it, to a workspace.</summary>

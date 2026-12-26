@@ -8,8 +8,9 @@ using Microsoft.CodeAnalysis;
 
 namespace LogAssertions.TUnit.Tests.Analyzers;
 
-/// <summary>Tests for <see cref="TextMatchAnalyzer"/> (LOGA007): which text checks it reports, which it leaves alone, and
-/// what its message names.</summary>
+/// <summary>Tests for <see cref="TextMatchAnalyzer"/>: which text checks <c>LOGA007</c> reports, which it leaves alone, and
+/// what its message names. How the rest of a check counts, and <c>LOGA008</c>, are in
+/// <see cref="TextMatchWholeCheckTests"/>.</summary>
 [Category("Analyzer")]
 [Timeout(120_000)]
 internal sealed class TextMatchAnalyzerTests
@@ -77,6 +78,9 @@ internal sealed class TextMatchAnalyzerTests
     /// <summary>The product the snippets test.</summary>
     internal static MetadataReference[] Shop => ShopReference.Value;
 
+    /// <summary>What the message adds when it names two definitions.</summary>
+    private const string Choice = "; use Matching when the test means only one of them";
+
     /// <summary>Wraps statements in a test-like method with a collector, a text and a count that are not constants.</summary>
     /// <param name="statements">The statements.</param>
     /// <returns>The source.</returns>
@@ -114,6 +118,7 @@ internal sealed class TextMatchAnalyzerTests
     [Arguments("await Assert.That(collector).WillLog(TimeSpan.FromSeconds(1)).{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|};", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}.WithProperty(\"OrderId\", 42).Because(\"it ships\");", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("var record = await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}.Once().GetMatch().ConfigureAwait(false);", "Matching(OrderLogLogDefinitions.Shipped)")]
+    [Arguments("var record = Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}.GetMatch().Result;", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}.And.HasNotLogged().Containing(\"declined\", StringComparison.Ordinal);", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).AssertAllAsync(c => c.HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}, c => c.HasNotLogged().AtLevel(LogLevel.Error));", "Matching(OrderLogLogDefinitions.Shipped)")]
     [Arguments("await Assert.That(collector).AssertAllAsync(c => { return c.HasLogged().{|LOGA007:Containing(\"shipped\", StringComparison.Ordinal)|}; });", "Matching(OrderLogLogDefinitions.Shipped)")]
@@ -129,8 +134,14 @@ internal sealed class TextMatchAnalyzerTests
 
         await Assert.That(diagnostics).HasSingleItem();
         await Assert.That(diagnostics[0].Severity).IsEqualTo(DiagnosticSeverity.Info);
-        await Assert.That(diagnostics[0].GetMessage(CultureInfo.InvariantCulture)).EndsWith(": match the definition with " + definitions, StringComparison.Ordinal);
+        await Assert.That(diagnostics[0].GetMessage(CultureInfo.InvariantCulture)).EndsWith(": match the definition with " + Advice(definitions), StringComparison.Ordinal);
     }
+
+    /// <summary>Returns the end of the message for a replacement.</summary>
+    /// <param name="definitions">The call it names.</param>
+    /// <returns>The call, with the choice behind one of two definitions.</returns>
+    private static string Advice(string definitions)
+        => definitions.StartsWith("MatchingAny", StringComparison.Ordinal) ? definitions + Choice : definitions;
 
     /// <summary>The message names the log methods, so the reader need not look them up.</summary>
     /// <param name="cancellationToken">The test's token.</param>
@@ -141,8 +152,8 @@ internal sealed class TextMatchAnalyzerTests
             InMethod("await Assert.That(collector).HasLogged().{|LOGA007:Containing(\"declined\", StringComparison.Ordinal)|};"), Shop, cancellationToken);
 
         await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).IsEqualTo(
-            "The text is in the message template of Shop.OrderLog.Declined and Shop.OrderLog.Unreachable: match the definition with "
-            + "MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable)");
+            "The check fits Shop.OrderLog.Declined and Shop.OrderLog.Unreachable: match the definition with "
+            + "MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable); use Matching when the test means only one of them");
     }
 
     /// <summary>A constant level filter leaves out a template at another level, and <c>NotContaining</c> one with its text:
@@ -174,7 +185,7 @@ internal sealed class TextMatchAnalyzerTests
     {
         var diagnostics = await AnalyzerHarness.VerifyAsync(InMethod(statement), Shop, cancellationToken);
 
-        await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).EndsWith(" with " + definitions, StringComparison.Ordinal);
+        await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).EndsWith(" with " + Advice(definitions), StringComparison.Ordinal);
     }
 
     /// <summary>Each step of a sequence is a check of its own, with its own filters.</summary>
@@ -228,8 +239,9 @@ internal sealed class TextMatchAnalyzerTests
     [Arguments("await Assert.That(collector).HasLoggedAtMost(2).Containing(\"shipped\", StringComparison.Ordinal);")]
     [Arguments("await Assert.That(collector).HasLoggedExactly(count).Containing(\"shipped\", StringComparison.Ordinal);")]
     [Arguments("await Assert.That(collector).HasLoggedAtLeast(0).Containing(\"shipped\", StringComparison.Ordinal);")]
-    // No template, or too many, explain the text.
-    [Arguments("await Assert.That(collector).HasLogged().Containing(\"Payment\", StringComparison.Ordinal);")]
+    [Arguments("await Assert.That(collector).HasNotLogged().Containing(\"Payment\", StringComparison.Ordinal);")]
+    [Arguments("await Assert.That(collector).HasLogged().Containing(\"Payment\", StringComparison.Ordinal).AtMost(3);")]
+    // No template explains the text.
     [Arguments("await Assert.That(collector).HasLogged().Containing(\"SHIPPED\", StringComparison.Ordinal);")]
     [Arguments("await Assert.That(collector).HasLogged().Containing(\"Order 42 shipped\", StringComparison.Ordinal);")]
     [Arguments("await Assert.That(collector).HasLogged().Containing(\"Order  shipped\", StringComparison.Ordinal);")]
@@ -316,7 +328,7 @@ internal sealed class TextMatchAnalyzerTests
             cancellationToken);
 
         await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).EndsWith(
-            "MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable), after a GenerateLogDefinitions attribute for assembly 'Shop'",
+            "MatchingAny(OrderLogLogDefinitions.Declined, OrderLogLogDefinitions.Unreachable), after a GenerateLogDefinitions attribute for assembly 'Shop'" + Choice,
             StringComparison.Ordinal);
     }
 
@@ -513,7 +525,7 @@ internal sealed class TextMatchAnalyzerTests
 
         var diagnostics = await AnalyzerHarness.VerifyAsync(source, products, cancellationToken);
 
-        await Assert.That(diagnostics.SingleOrDefault()?.GetMessage(CultureInfo.InvariantCulture)?.Split(" with ")[^1]).IsEqualTo(advice);
+        await Assert.That(diagnostics.SingleOrDefault()?.GetMessage(CultureInfo.InvariantCulture)?.Split(" with ")[^1]).IsEqualTo(advice is null ? null : advice + Choice);
     }
 
     /// <summary>The definition of a shared class that was generated from another build of the product is not named: its event is

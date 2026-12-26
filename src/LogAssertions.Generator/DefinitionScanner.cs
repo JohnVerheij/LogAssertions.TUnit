@@ -298,6 +298,7 @@ internal static class DefinitionScanner
             nameSet ? LoggedTemplate.EventName(name) : name,
             level,
             template is null ? null : LoggedTemplate.Of(template, product),
-            MethodPlaceholders.Of(method, template, level is not null, product));
+            MethodPlaceholders.Of(method, template, level is not null, product),
+            method.Parameters.Any(static parameter => ParameterRoles.CanBeException(parameter.Type)));
     }
 }

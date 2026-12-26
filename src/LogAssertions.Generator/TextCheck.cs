@@ -66,6 +66,23 @@ internal sealed class TextCheck
     /// <c>receiver.Name(arguments)</c>, a text is not a constant, or the comparison is not a constant or not ordinal.</returns>
     internal static TextCheck? Read(IInvocationOperation call) => Names.Contains(call.TargetMethod.Name) ? ReadTexts(call) : null;
 
+    /// <summary>Returns whether a call is a text check, or its opposite, that can be read, and that does not tell the methods
+    /// apart that are left: each of them passes it by its template, or none does and its texts are in values.</summary>
+    /// <param name="call">A call of a check.</param>
+    /// <param name="methods">The methods that are left.</param>
+    /// <returns><see langword="false"/> for any other call, and for a check with a text that some of the methods have, and that
+    /// does not leave out the others because it does not say which template it is from (see
+    /// <see cref="IsFromATemplate"/>).</returns>
+    internal static bool Reads(IInvocationOperation call, List<TemplateDefinition> methods)
+        => (Names.Contains(call.TargetMethod.Name) || LogChain.Calls(call, Opposite))
+        && ReadTexts(call) is { } check
+        && check.Parts().DefaultIfEmpty(check).All(text => methods.TrueForAll(text.IsPassedBy) || !methods.Exists(text.IsPassedBy));
+
+    /// <summary>Returns a check per text of a <c>ContainingAll</c>, as each of them says something about the line.</summary>
+    /// <returns>The checks; none for a check with one text, or with a choice between texts.</returns>
+    internal IEnumerable<TextCheck> Parts()
+        => _any || _texts.Length is 1 ? [] : _texts.Select(text => new TextCheck(Call, _name, [text], _ignoreCase));
+
     /// <summary>Returns whether a call takes no record of a method: a <c>NotContaining</c> with a text that is in the
     /// static text of its template.</summary>
     /// <param name="call">A call of a check.</param>
@@ -79,11 +96,8 @@ internal sealed class TextCheck
     /// <returns>The check, or <see langword="null"/> (see <see cref="Read"/>).</returns>
     private static TextCheck? ReadTexts(IInvocationOperation call)
     {
-        if (!LogChain.IsFromAdapter(call.TargetMethod)
-            || call.Syntax is not InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: var name } })
-        {
+        if (NameOf(call) is not { } name)
             return null;
-        }
 
         var (values, comparison) = Arguments(call);
         var texts = values.Select(static value => value.ConstantValue.Value).OfType<string>().ToImmutableArray();
@@ -91,6 +105,15 @@ internal sealed class TextCheck
             ? new TextCheck(call, name, texts, ignoreCase: kind is OrdinalIgnoreCase)
             : null;
     }
+
+    /// <summary>Returns the name of a filter as the test writes it.</summary>
+    /// <param name="call">The call.</param>
+    /// <returns>The name, or <see langword="null"/> when the call is not of the adapter or not written as
+    /// <c>receiver.Name(arguments)</c>.</returns>
+    private static SimpleNameSyntax? NameOf(IInvocationOperation call)
+        => LogChain.IsFromAdapter(call.TargetMethod) && call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: var name } }
+            ? name
+            : null;
 
     /// <summary>Returns the texts and the comparison of a call: <c>Containing(text, comparison)</c> and its opposite take
     /// one text, the others <c>(comparison, texts)</c>.</summary>
@@ -101,23 +124,21 @@ internal sealed class TextCheck
             ? ([LogChain.ArgumentOf(call, 0)], LogChain.ConstantOf(call, 1) as int?)
             : (LogChain.ElementsOf(call, 1), LogChain.ConstantOf(call, 0) as int?);
 
-    /// <summary>
-    /// Returns the methods whose every record passes the check, by the static text of their templates. Nothing when a text
-    /// does not say which template it is from (see <see cref="IsFromATemplate"/>), nor when a text of a
-    /// <c>ContainingAny</c> is in none of them, as that text is there for another record.
-    /// </summary>
+    /// <summary>Returns the methods whose every record passes the check, by the static text of their templates. Nothing when a
+    /// text does not say which template it is from (see <see cref="IsFromATemplate"/>).</summary>
     /// <param name="templates">The visible templates.</param>
     /// <returns>The methods.</returns>
-    internal IReadOnlyList<TemplateDefinition> Explains(ImmutableArray<TemplateDefinition> templates)
-    {
-        if (!_texts.All(IsFromATemplate))
-            return [];
+    internal IEnumerable<TemplateDefinition> Explains(ImmutableArray<TemplateDefinition> templates)
+        => _texts.All(IsFromATemplate) ? templates.Where(IsPassedBy) : [];
 
-        if (_any && !_texts.All(text => templates.Any(template => StaticText.Contains(template.StaticText, text, _ignoreCase))))
-            return [];
-
-        return [.. templates.Where(IsPassedBy)];
-    }
+    /// <summary>Returns whether methods have one text of a <c>ContainingAny</c> in their templates and miss another, which is
+    /// there for another record then. When they have none of the texts, all are in values.</summary>
+    /// <param name="methods">The methods that are left.</param>
+    /// <returns><see langword="true"/> when so.</returns>
+    internal bool IsPartlyCoveredBy(List<TemplateDefinition> methods)
+        => _any
+        && methods.Exists(IsPassedBy)
+        && !_texts.All(text => methods.Exists(method => StaticText.Contains(method.StaticText, text, _ignoreCase)));
 
     /// <summary>Returns whether every record of a method passes the check, by the static text of its template.</summary>
     /// <param name="template">The method.</param>

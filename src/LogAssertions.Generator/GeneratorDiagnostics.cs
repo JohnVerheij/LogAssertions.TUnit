@@ -9,6 +9,9 @@ internal static class GeneratorDiagnostics
     /// <summary>The ID of <see cref="TextMatch"/>, which its code fix names.</summary>
     internal const string TextMatchId = "LOGA007";
 
+    /// <summary>The ID of <see cref="ManyMethods"/>.</summary>
+    internal const string ManyMethodsId = "LOGA008";
+
     /// <summary>The category of every diagnostic.</summary>
     private const string Category = "LogAssertions";
 
@@ -78,10 +81,22 @@ internal static class GeneratorDiagnostics
     internal static readonly DiagnosticDescriptor TextMatch = new(
         id: TextMatchId,
         title: "A text check that a log definition covers",
-        messageFormat: "The text is in the message template of {0}: match the definition with {1}",
+        messageFormat: "The check fits {0}: match the definition with {1}",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "A text check fails when the line is reworded, and passes on any other line with the text. Matching the definition takes the records of that [LoggerMessage] method, whatever their text. The rule is silent on HasNotLogged and on counts that admit zero, on a text that three or more templates share, on one code name such as GetOrderStatus, which a line often has from a value, and on a text no visible template has in one piece.",
+        description: "A text check fails when the line is reworded, and passes on any other line with the text. Matching the definition takes the records of that [LoggerMessage] method, whatever their text. The rule is silent on HasNotLogged and on counts that admit zero, on a check that three or more log methods fit (LOGA008), on one code name such as GetOrderStatus, which a line often has from a value, and on a text no visible template has in one piece.",
         helpLinkUri: "https://logassertions.dev/#loga007");
+
+    /// <summary>A text check that needs a match, and that three or more <c>[LoggerMessage]</c> methods
+    /// fit.</summary>
+    internal static readonly DiagnosticDescriptor ManyMethods = new(
+        id: ManyMethodsId,
+        title: "A text check that several log methods fit",
+        messageFormat: "The check fits {0} log methods, among them {1}: name the one the test means with Matching, or the ones with MatchingAny{2}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        description: "With a text that several log methods have in their message template, the check also passes when the line the test is about is not logged but another one with the text is. The level, the other texts, the property keys and the exception of the check are counted in. Matching the definition says which line the test means.",
+        helpLinkUri: "https://logassertions.dev/#loga008");
 }
