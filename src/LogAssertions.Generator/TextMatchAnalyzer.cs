@@ -26,7 +26,8 @@ namespace LogAssertions.Generator;
 /// <para>A log method fits when its template has the text, and no other call of the check leaves out its records (see
 /// <see cref="RecordFilter"/>). Another text of the check, also one of a <c>ContainingAll</c>, leaves only the methods that
 /// have both, when a method has it; a text that no method has is in a value. Silent when each text is in a method and none
-/// has them all: one of them is in a value then, and the check does not say which.</para>
+/// has them all: one of them is in a value then, and the check does not say which. Silent too when no method that is left
+/// has one of the texts of a <c>ContainingAny</c>: that text is there for another record.</para>
 /// <para>The properties of the diagnostic name the generated classes and definitions the code fix writes; without them
 /// there is no fix. The additional locations are the other text checks of the same check that the definitions make
 /// redundant.</para>
@@ -84,7 +85,7 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
 
         var reported = explained[0].Check;
         var parts = Explained(checks.SelectMany(static check => check.Parts()), calls, templates.Value, context.CancellationToken);
-        var methods = Fitting(explained[0].Methods, explained.Skip(1).Concat(parts), calls, context.CancellationToken);
+        var methods = Fitting([.. explained, .. parts], calls, context.CancellationToken);
         if (methods.Count > MaxDefinitions)
             ReportMany(context, reported, calls, methods);
         else if (HaveDefinitions(methods))
@@ -92,19 +93,21 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>Returns the methods that fit all texts that log methods explain.</summary>
-    /// <param name="candidates">The methods of one text check.</param>
-    /// <param name="others">The other text checks that log methods explain, each with its methods.</param>
+    /// <param name="explained">The text checks that log methods explain, each with its methods; at least one.</param>
     /// <param name="calls">All calls of the check they are in.</param>
     /// <param name="cancellationToken">A token to cancel the reads.</param>
-    /// <returns>The methods, or none when another call cannot stay next to their definitions.</returns>
+    /// <returns>The methods, or none when they leave a text of a <c>ContainingAny</c> to another record, or when another call
+    /// cannot stay next to their definitions.</returns>
     private static List<TemplateDefinition> Fitting(
-        List<TemplateDefinition> candidates,
-        IEnumerable<(TextCheck Check, List<TemplateDefinition> Methods)> others,
+        List<(TextCheck Check, List<TemplateDefinition> Methods)> explained,
         IReadOnlyList<IInvocationOperation> calls,
         CancellationToken cancellationToken)
     {
-        var methods = others.Aggregate(candidates, static (methods, other) => methods.FindAll(other.Check.IsPassedBy));
-        return calls.All(call => RecordFilter.GoesWithDefinitions(call, methods, cancellationToken)) ? methods : [];
+        var methods = explained.Aggregate(explained[0].Methods, static (methods, other) => methods.FindAll(other.Check.IsPassedBy));
+        return explained.TrueForAll(other => other.Check.IsCoveredBy(methods))
+            && calls.All(call => RecordFilter.GoesWithDefinitions(call, methods, cancellationToken))
+                ? methods
+                : [];
     }
 
     /// <summary>Returns whether a test can match methods by their definitions: there is one at least, and each has a
@@ -131,7 +134,7 @@ public sealed class TextMatchAnalyzer : DiagnosticAnalyzer
         IEnumerable<TextCheck> checks, IReadOnlyList<IInvocationOperation> calls, ImmutableArray<TemplateDefinition> templates, CancellationToken cancellationToken)
         => [.. checks
             .Select(check => (Check: check, Methods: check.Explains(templates).Where(template => calls.All(call => RecordFilter.Admits(call, template, cancellationToken))).ToList()))
-            .Where(static candidate => candidate.Methods.Count > 0)
+            .Where(static candidate => candidate.Methods.Count > 0 && candidate.Check.IsCoveredBy(candidate.Methods))
             .OrderBy(static candidate => candidate.Methods.Count)];
 
     /// <summary>Reports a text check that more methods fit than the test can mean by it. Not when the rule does not know what

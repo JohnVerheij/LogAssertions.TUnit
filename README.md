@@ -1227,7 +1227,8 @@ What the rule reports:
   above 0.
 - **A text in one piece of the template**, between two placeholders: `"shipped to"`, not `"Order 42 shipped"`, which
   spans `{OrderId}`. The text is a constant, compared by `Ordinal` or `OrdinalIgnoreCase`. For `ContainingAll`, one
-  method has every text; for `ContainingAny`, every text is in the template of a method, and the fix names those methods.
+  method has every text; for `ContainingAny`, every text is in the template of a method that the rest of the check leaves,
+  and the fix names those methods.
 - **A check that one or two methods fit.** The other filters of the check count too. Each of these leaves out the methods
   that cannot log such a record:
   - another text of the check, also one of a `ContainingAll`, when a method that the filters below leave has it in its
@@ -1261,7 +1262,7 @@ Left alone:
 - one code name, such as `"GetOrderStatus"`: a line often has it from a value (`{Operation} failed`), so the method that
   spells it out is another one; and a text without a letter or digit;
 - a check with texts from different templates when no template has them all: one of them is in a value, and the check does
-  not say which;
+  not say which. The same for a `ContainingAny` with a text that no method left by the rest of the check has;
 - a check that matches by identity already (`Matching(definition)`, `MatchingCall`, `WithEventId`, `WithEventName`,
   `WithMessageTemplate`, `WithProperty("{OriginalFormat}", ...)`), or that has a filter the rule does not read
   (`MatchingAny`, `MatchingAll`, `Not`, `Where`, `WithMessage`, `WithFilter`, `When`);

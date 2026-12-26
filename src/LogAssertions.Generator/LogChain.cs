@@ -145,10 +145,11 @@ internal static class LogChain
         _ => false,
     };
 
-    /// <summary>Returns whether a chain is still the assertion, so that what comes next can add a filter or a count.</summary>
+    /// <summary>Returns whether a chain is still the assertion, also as one of its base classes, so that what comes next can add
+    /// a filter or a count.</summary>
     /// <param name="chain">The chain.</param>
     /// <returns><see langword="false"/> for a task or a record, such as the result of <c>GetMatch()</c>.</returns>
-    private static bool IsAssertion(IOperation chain) => PositiveAssertions.Contains(chain.Type!.Name);
+    private static bool IsAssertion(IOperation chain) => IsPartOfChain(chain.Type!);
 
     /// <summary>Returns the calls of the step of a sequence that <paramref name="filter"/> is in.</summary>
     /// <param name="calls">The calls of the chain.</param>

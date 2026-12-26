@@ -93,8 +93,8 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithInnerExceptionMessage(\"refused\", StringComparison.Ordinal)", "Matching(LineLogLogDefinitions.ConnectionFailed)")]
     [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithoutException()", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
     [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(text, \"a\")", "MatchingAny(LineLogLogDefinitions.ConnectionFailed, LineLogLogDefinitions.GaveUp); use Matching when the test means only one of them")]
-    // The level leaves out the method with the second text.
-    [Arguments("AtLevel(LogLevel.Information).{|LOGA007:ContainingAny(StringComparison.Ordinal, \"objects\", \"giving up\")|}", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
+    [Arguments("AtLevel(LogLevel.Error).{|LOGA007:ContainingAny(StringComparison.Ordinal, \"giving up\", \"failed at\")|}", "MatchingAny(LineLogLogDefinitions.GaveUp, LineLogLogDefinitions.StepFailed); use Matching when the test means only one of them")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).{|LOGA007:ContainingAny(StringComparison.Ordinal, \"Scan \", \"plans\")|}", "MatchingAny(LineLogLogDefinitions.CycleCompleted, LineLogLogDefinitions.ScanCompleted); use Matching when the test means only one of them")]
     // Each text of a ContainingAll counts, also next to one that is in a value.
     [Arguments("{|LOGA007:Containing(\"completed\", StringComparison.Ordinal)|}.ContainingAll(StringComparison.Ordinal, \"Scan \", \"42\")", "Matching(LineLogLogDefinitions.ScanCompleted)")]
     [Arguments("ContainingAll(StringComparison.Ordinal, \"giving up\", \"db01\").{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}", "Matching(LineLogLogDefinitions.GaveUp)")]
@@ -145,6 +145,7 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).Containing(text, StringComparison.Ordinal)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).NotContaining(text, StringComparison.Ordinal)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).ContainingAny(StringComparison.Ordinal, \"Scan \", \"Nightly run\")")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).ContainingAll(StringComparison.Ordinal, \": \", \"42\")")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtLevel((LogLevel)text.Length)")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtAnyLevel(LogLevel.Error, (LogLevel)text.Length)")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtAnyLevel(new LogLevel[text.Length])")]
@@ -191,6 +192,9 @@ internal sealed class TextMatchWholeCheckTests
     [Test]
     [Arguments("NotAtAll()")]
     [Arguments("Absent")]
+    [Arguments("FromPlanner()")]
+    [Arguments("Planner")]
+    [Arguments("Because(\"it runs\").NoneAsync()")]
     public Task Silent_ExtensionMemberOfTheTest(string member, CancellationToken cancellationToken)
         => AnalyzerHarness.VerifyAsync(
             Check("Containing(\"Plan \", StringComparison.Ordinal)." + member) + """
@@ -202,6 +206,19 @@ internal sealed class TextMatchWholeCheckTests
                         public HasLoggedAssertion NotAtAll() => assertion.Never();
 
                         public HasLoggedAssertion Absent => assertion.Never();
+                    }
+
+                    extension<TSelf>(LogAssertionBase<TSelf> assertion)
+                        where TSelf : LogAssertionBase<TSelf>
+                    {
+                        public TSelf FromPlanner() => assertion.WithEventId(2);
+
+                        public TSelf Planner => assertion.WithEventId(2);
+                    }
+
+                    extension(TUnit.Assertions.Core.Assertion<Microsoft.Extensions.Logging.Testing.FakeLogCollector> assertion)
+                    {
+                        public async System.Threading.Tasks.Task NoneAsync() => await ((HasLoggedAssertion)assertion).Never();
                     }
                 }
                 """,
@@ -230,6 +247,9 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).AtLevel(LogLevel.Error)")]
     [Arguments("Containing(\" failed\", StringComparison.Ordinal).Containing(\"Scan \", StringComparison.Ordinal)")]
     [Arguments("Containing(\" failed\", StringComparison.Ordinal).ContainingAll(StringComparison.Ordinal, \"Scan \", \"42\")")]
+    // The second text is in the template of a method that the rest leaves out, so it is there for a value of another line.
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).ContainingAny(StringComparison.Ordinal, \"Scan \", \"Upload \")")]
+    [Arguments("AtLevel(LogLevel.Information).ContainingAny(StringComparison.Ordinal, \"objects\", \"giving up\")")]
     public Task Silent_NoMethodFits(string check, CancellationToken cancellationToken)
         => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
 
