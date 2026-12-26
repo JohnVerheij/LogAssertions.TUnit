@@ -1232,7 +1232,8 @@ What the rule reports:
 - **A check that one or two methods fit.** The other filters of the check count too. Each of these leaves out the methods
   that cannot log such a record:
   - another text of the check, also one of a `ContainingAll`, when a method that the filters below leave has it in its
-    template. Any other text is a value, such as `"NYC"`, and leaves out nothing;
+    template. A text that none of them has is a value, such as `"NYC"`, and leaves out nothing. Nor does a code name, or a
+    text without a letter or digit;
   - `WithProperty("OrderId", ...)`: the methods that log no value of that name. It leaves out nothing when a record without the
     key can pass, as with a value that can be `null` (any `string` that is not a constant, where nullable annotations are off)
     or a predicate on the text of the value, nor for a product that the logging generator of `Microsoft.Extensions.Telemetry`
@@ -1262,7 +1263,8 @@ Left alone:
 - one code name, such as `"GetOrderStatus"`: a line often has it from a value (`{Operation} failed`), so the method that
   spells it out is another one; and a text without a letter or digit;
 - a check with texts from different templates when no template has them all: one of them is in a value, and the check does
-  not say which. The same for a `ContainingAny` with a text that no method left by the rest of the check has;
+  not say which. The same for a `ContainingAny` with one text that a method left by the rest of the check has, and one that
+  none of them has: `ContainingAny(StringComparison.Ordinal, "completed", "timed out")` also takes a line of another source;
 - a check that matches by identity already (`Matching(definition)`, `MatchingCall`, `WithEventId`, `WithEventName`,
   `WithMessageTemplate`, `WithProperty("{OriginalFormat}", ...)`), or that has a filter the rule does not read
   (`MatchingAny`, `MatchingAll`, `Not`, `Where`, `WithMessage`, `WithFilter`, `When`);
@@ -1315,7 +1317,8 @@ when another filter of the check can say which line it is:
   of a value (`WithProperty("Operation", value => value is "Export")`);
 - one with a text, a level or a key that is not a constant, or a value that may or may not be `null`. A check for `null`
   itself says nothing about the line: every line without the key passes it;
-- a `ContainingAny` with a text of some of the methods and one that is in no template;
+- a code name or a text without a letter or digit that some of the methods have, such as
+  `Containing("GetOrderStatus", StringComparison.Ordinal)`, or a text that is compared by culture;
 - `WithProperty` for a value on the records of a product that the logging generator of `Microsoft.Extensions.Telemetry`
   compiled, unless every method logs a value of that name.
 

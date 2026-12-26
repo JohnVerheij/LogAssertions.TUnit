@@ -144,6 +144,8 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithScopeProperty(\"PlanId\", 7)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).Containing(text, StringComparison.Ordinal)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).NotContaining(text, StringComparison.Ordinal)")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).NotContaining(\"Scan \", StringComparison.InvariantCulture)")]
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).Containing(\": \", StringComparison.Ordinal)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).ContainingAny(StringComparison.Ordinal, \"Scan \", \"Nightly run\")")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).ContainingAll(StringComparison.Ordinal, \": \", \"42\")")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).AtLevel((LogLevel)text.Length)")]
@@ -237,6 +239,32 @@ internal sealed class TextMatchWholeCheckTests
         return AnalyzerHarness.VerifyAsync(source, products, cancellationToken);
     }
 
+    /// <summary>A product without definitions, here one whose class has the name of an opted-in one, does not take away the
+    /// choice between the definitions that are there.</summary>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    public async Task Report_ManyMethods_NextToOneWithoutDefinitions(CancellationToken cancellationToken)
+    {
+        MetadataReference[] products =
+        [
+            AnalyzerHarness.Assembly("Plant", PlantSource + " namespace Plant { internal sealed class Machine { } }"),
+            AnalyzerHarness.Assembly("Warehouse", PlantSource
+                .Replace("{Operation} completed", "{Operation} is completed", StringComparison.Ordinal)
+                .Replace("Plan {PlanId} completed", "Plan {PlanId} is done", StringComparison.Ordinal)
+                .Replace("Cycle completed", "Cycle done", StringComparison.Ordinal)
+                .Replace("Scan completed", "Scan done", StringComparison.Ordinal)),
+        ];
+
+        // Both products have the type LineLog, so the opt-in names another one.
+        var source = Check("{|LOGA008:Containing(\"completed\", StringComparison.Ordinal)|}").Replace("typeof(Plant.LineLog)", "typeof(Plant.Machine)", StringComparison.Ordinal);
+
+        var diagnostics = await AnalyzerHarness.VerifyNoFixAsync(source, products, cancellationToken);
+
+        await Assert.That(diagnostics.Single().GetMessage(CultureInfo.InvariantCulture)).IsEqualTo(
+            "The check fits 5 log methods, among them Plant.LineLog.Completed, Plant.LineLog.CycleCompleted, Plant.LineLog.PlanCompleted"
+            + ": name the one the test means with Matching, or the ones with MatchingAny");
+    }
+
     /// <summary>Silent when the rest of the check leaves out every method with the text: another source logs the line, or a
     /// value has one of the texts.</summary>
     /// <param name="check">The check.</param>
@@ -250,6 +278,10 @@ internal sealed class TextMatchWholeCheckTests
     // The second text is in the template of a method that the rest leaves out, so it is there for a value of another line.
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).ContainingAny(StringComparison.Ordinal, \"Scan \", \"Upload \")")]
     [Arguments("AtLevel(LogLevel.Information).ContainingAny(StringComparison.Ordinal, \"objects\", \"giving up\")")]
+    // The second text is in no template that the project sees, so it is there for a line of another source.
+    [Arguments("Containing(\"Scan \", StringComparison.Ordinal).ContainingAny(StringComparison.Ordinal, \"completed\", \"timed out\")")]
+    [Arguments("AtLevel(LogLevel.Information).ContainingAny(StringComparison.Ordinal, \"timed out\", \"completed\").Containing(\"Scan \", StringComparison.Ordinal)")]
+    [Arguments("Containing(\"Scan \", StringComparison.Ordinal).ContainingAny(StringComparison.Ordinal, \"completed\", \"TimeoutException\")")]
     public Task Silent_NoMethodFits(string check, CancellationToken cancellationToken)
         => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
 
@@ -370,6 +402,8 @@ internal sealed class TextMatchWholeCheckTests
     [Test]
     [Arguments("{|LOGA007:Containing(\"Connection to \", StringComparison.Ordinal)|}.WithProperty(\"Step\", \"Scan\")")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", \"Scan\")")]
+    // The key of the template is known: this check names the template itself.
+    [Arguments("Containing(\"Connection to \", StringComparison.Ordinal).WithProperty(\"{OriginalFormat}\", \"Connection to {Host} failed\")")]
     public Task TelemetryProduct_KeysAreNotKnown(string check, CancellationToken cancellationToken)
     {
         var product = AnalyzerHarness.Assembly("Plant", PlantSource.Replace(

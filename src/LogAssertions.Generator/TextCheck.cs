@@ -70,8 +70,9 @@ internal sealed class TextCheck
     /// apart that are left: each of them passes it by its template, or none does and its texts are in values.</summary>
     /// <param name="call">A call of a check.</param>
     /// <param name="methods">The methods that are left.</param>
-    /// <returns><see langword="false"/> for any other call, for a <c>ContainingAll</c> with a text of some of the methods, and
-    /// for a <c>ContainingAny</c> with such a text and one that no template has: it can be about those methods only.</returns>
+    /// <returns><see langword="false"/> for any other call, and for a check with a text that some of the methods have, and that
+    /// does not leave out the others because it does not say which template it is from (see
+    /// <see cref="IsFromATemplate"/>).</returns>
     internal static bool Reads(IInvocationOperation call, List<TemplateDefinition> methods)
         => (Names.Contains(call.TargetMethod.Name) || LogChain.Calls(call, Opposite))
         && ReadTexts(call) is { } check
@@ -130,12 +131,14 @@ internal sealed class TextCheck
     internal IEnumerable<TemplateDefinition> Explains(ImmutableArray<TemplateDefinition> templates)
         => _texts.All(IsFromATemplate) ? templates.Where(IsPassedBy) : [];
 
-    /// <summary>Returns whether methods cover the check: not when a text of a <c>ContainingAny</c> is in none of their
-    /// templates, as that text is there for another record.</summary>
+    /// <summary>Returns whether methods have one text of a <c>ContainingAny</c> in their templates and miss another, which is
+    /// there for another record then. When they have none of the texts, all are in values.</summary>
     /// <param name="methods">The methods that are left.</param>
-    /// <returns><see langword="true"/> when they do, and for a check without a choice between texts.</returns>
-    internal bool IsCoveredBy(List<TemplateDefinition> methods)
-        => !_any || _texts.All(text => methods.Exists(method => StaticText.Contains(method.StaticText, text, _ignoreCase)));
+    /// <returns><see langword="true"/> when so.</returns>
+    internal bool IsPartlyCoveredBy(List<TemplateDefinition> methods)
+        => _any
+        && methods.Exists(IsPassedBy)
+        && !_texts.All(text => methods.Exists(method => StaticText.Contains(method.StaticText, text, _ignoreCase)));
 
     /// <summary>Returns whether every record of a method passes the check, by the static text of its template.</summary>
     /// <param name="template">The method.</param>
