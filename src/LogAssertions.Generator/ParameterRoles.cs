@@ -64,6 +64,13 @@ internal sealed class ParameterRoles(bool levelTaken)
     private static bool IsException(ITypeSymbol type)
         => ConvertsByReference(type, static t => string.Equals(FullName(t), "global::System.Exception", StringComparison.Ordinal));
 
+    /// <summary>Returns whether a value of a type can be an exception as far as the project sees it: also when the type, or
+    /// one it derives from, is in an assembly that the project does not reference.</summary>
+    /// <param name="type">The type.</param>
+    /// <returns><see langword="true"/> for an exception, and for a type that is not known to be none.</returns>
+    internal static bool CanBeException(ITypeSymbol type)
+        => IsException(type) || LeadsTo(type, static t => t.TypeKind is TypeKind.Error);
+
     /// <summary>Returns whether a type converts to a target type by identity, or by an implicit reference conversion: the
     /// type is known to be a reference type, and the target is among its base types and interfaces (for a type
     /// parameter, those its constraints lead to).</summary>

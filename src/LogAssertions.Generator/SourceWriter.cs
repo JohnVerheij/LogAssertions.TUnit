@@ -114,10 +114,10 @@ internal static class SourceWriter
     /// <summary>Writes placeholder names as a C# string array.</summary>
     /// <param name="names">The names.</param>
     /// <returns>The array expression.</returns>
-    private static string Names(System.Collections.Immutable.ImmutableArray<string> names)
-        => names.Length is 0
-            ? "global::System.Array.Empty<string>()"
-            : "new string[] { " + string.Join(", ", names.Select(Literal)) + " }";
+    private static string Names(System.Collections.Generic.IEnumerable<string> names)
+        => names.Any()
+            ? "new string[] { " + string.Join(", ", names.Select(Literal)) + " }"
+            : "global::System.Array.Empty<string>()";
 
     /// <summary>Writes a string as a C# literal.</summary>
     /// <param name="value">The string.</param>

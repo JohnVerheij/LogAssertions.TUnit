@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 
 namespace LogAssertions.Generator;
@@ -9,6 +11,13 @@ internal sealed class TemplateDefinition
 {
     /// <summary>The product assembly.</summary>
     private readonly IAssemblySymbol _product;
+
+    /// <summary>The values its records carry: the key of each, and the type of its parameter.</summary>
+    private readonly ImmutableArray<(string Name, ITypeSymbol Type)> _values;
+
+    /// <summary>Whether its records carry no other keys: not known for a product that the generator of
+    /// Microsoft.Extensions.Telemetry compiled (see <see cref="TypeDefinitions.RecordsShareKeys"/>).</summary>
+    private readonly bool _knowsKeys;
 
     /// <summary>The other product assemblies with a type whose generated class would have the same name.</summary>
     private readonly ImmutableArray<IAssemblySymbol> _rivals;
@@ -30,6 +39,9 @@ internal sealed class TemplateDefinition
     {
         _product = type.Product;
         _rivals = rivals;
+        _values = method.Placeholders;
+        _knowsKeys = type.RecordsShareKeys;
+        TakesException = method.TakesException;
         MethodName = method.MethodName;
         Level = method.Level;
         Display = type.TypeDisplay + "." + method.MethodName;
@@ -46,6 +58,9 @@ internal sealed class TemplateDefinition
 
     /// <summary>The level the attribute sets, or <see langword="null"/> for a method with a level parameter.</summary>
     internal int? Level { get; }
+
+    /// <summary>Whether a record of the method can have an exception.</summary>
+    internal bool TakesException { get; }
 
     /// <summary>The method, as a message names it.</summary>
     internal string Display { get; }
@@ -68,6 +83,29 @@ internal sealed class TemplateDefinition
 
     /// <summary>The generated class with the definition, or <see langword="null"/> when there is none.</summary>
     internal INamedTypeSymbol? GeneratedClass { get; }
+
+    /// <summary>Returns whether a record of the method can carry a value under a key. A key can start with an <c>@</c> that
+    /// the compiled product does not show (see <see cref="MethodPlaceholders"/>), so the name without it is enough.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="false"/> when none of its records does.</returns>
+    internal bool CanCarry(string key) => !Lacks(key) || Carries(MethodPlaceholders.WithoutAt(key));
+
+    /// <summary>Returns whether the records of the method carry no value under exactly this key, as far as the compiled product
+    /// shows.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="false"/> when they do, or when it is not known which keys they have.</returns>
+    internal bool Lacks(string key) => _knowsKeys && !Carries(key);
+
+    /// <summary>Returns the type of the value that the records of the method carry under a key, by its message and its
+    /// parameters.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns>The type, or <see langword="null"/> when none carries one, or when it is not known.</returns>
+    internal ITypeSymbol? TypeOf(string key) => _values.FirstOrDefault(value => string.Equals(value.Name, key, StringComparison.Ordinal)).Type;
+
+    /// <summary>Returns whether the records of the method carry a value under a key.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns><see langword="false"/> when none does, or when it is not known.</returns>
+    private bool Carries(string key) => TypeOf(key) is not null;
 
     /// <summary>Returns whether a project can have this definition when it opts in the product assembly of another one too: not
     /// when that assembly has a type whose generated class has the same name, as neither is generated then (LOGA003).</summary>

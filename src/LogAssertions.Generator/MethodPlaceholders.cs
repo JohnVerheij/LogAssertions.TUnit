@@ -8,8 +8,8 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace LogAssertions.Generator;
 
 /// <summary>
-/// The names of the placeholder values a record of a <c>[LoggerMessage]</c> method carries, in the order the record
-/// carries them: one per value parameter, under the spelling of the template placeholder that uses it, else its own
+/// The placeholder values a record of a <c>[LoggerMessage]</c> method carries, in the order the record
+/// carries them, each with its name and the type of its parameter: one per value parameter, under the spelling of the template placeholder that uses it, else its own
 /// name. A placeholder uses a parameter when their names are equal ignoring case and a leading <c>@</c> (with
 /// Microsoft.Extensions.Telemetry also ignoring the spaces around a placeholder's name). The logger, the level and the
 /// exception parameters are values only where the product's generator logs them: when the template names them, the
@@ -28,24 +28,24 @@ internal static class MethodPlaceholders
     /// <summary>The most values <c>LoggerMessage.Define</c> takes.</summary>
     private const int MaxDefineValues = 6;
 
-    /// <summary>Returns the placeholder names of a method's records.</summary>
+    /// <summary>Returns the placeholder values of a method's records.</summary>
     /// <param name="method">The method.</param>
     /// <param name="template">Its message template as written, or <see langword="null"/> for none.</param>
     /// <param name="attributeSetsLevel">Whether the attribute sets the level.</param>
     /// <param name="product">How the product's logging generator writes records.</param>
-    /// <returns>The names.</returns>
-    internal static ImmutableArray<string> Of(IMethodSymbol method, string? template, bool attributeSetsLevel, ProductLogging product)
+    /// <returns>The name of each, and the type of its parameter.</returns>
+    internal static ImmutableArray<(string Name, ITypeSymbol Type)> Of(IMethodSymbol method, string? template, bool attributeSetsLevel, ProductLogging product)
     {
         var occurrences = TemplateNames(template, trim: product.Telemetry);
         var placeholders = occurrences.Distinct(StringComparer.Ordinal).ToList();
         var values = Values(method, placeholders, attributeSetsLevel, product);
         if (product.Telemetry)
-            return [.. values.Select(static v => v.Placeholder ?? v.Name).Reverse()];
+            return [.. values.Select(static v => (v.Placeholder ?? v.Name, v.Type)).Reverse()];
 
         if (UsesDefine(values, occurrences, attributeSetsLevel))
-            return [.. occurrences];
+            return [.. values.Select((v, i) => (occurrences[i], v.Type))];
 
-        return [.. values.Select(v => placeholders.Find(p => string.Equals(p, v.CodeName, StringComparison.OrdinalIgnoreCase)) ?? v.CodeName)];
+        return [.. values.Select(v => (placeholders.Find(p => string.Equals(p, v.CodeName, StringComparison.OrdinalIgnoreCase)) ?? v.CodeName, v.Type))];
     }
 
     /// <summary>Returns the placeholder names of a template in order, every occurrence: <c>{Name}</c>,
@@ -81,7 +81,7 @@ internal static class MethodPlaceholders
         return names;
     }
 
-    /// <summary>Returns a method's value parameters in parameter order, each with its code name and the template
+    /// <summary>Returns a method's value parameters in parameter order, each with its code name, its type and the template
     /// placeholder that uses it. The first logger parameter, the first level parameter (with
     /// Microsoft.Extensions.Logging.Abstractions only when the attribute sets no level) and the first exception parameter
     /// are values only when the template names them, and an exception never with Microsoft.Extensions.Telemetry, which
@@ -95,17 +95,17 @@ internal static class MethodPlaceholders
     /// <param name="attributeSetsLevel">Whether the attribute sets the level.</param>
     /// <param name="product">How the product's logging generator writes records.</param>
     /// <returns>The values.</returns>
-    private static List<(string Name, string CodeName, string? Placeholder)> Values(
+    private static List<(string Name, string CodeName, ITypeSymbol Type, string? Placeholder)> Values(
         IMethodSymbol method, List<string> placeholders, bool attributeSetsLevel, ProductLogging product)
     {
         var telemetry = product.Telemetry;
-        var values = new List<(string Name, string CodeName, string? Placeholder)>();
+        var values = new List<(string Name, string CodeName, ITypeSymbol Type, string? Placeholder)>();
         var roles = new ParameterRoles(levelTaken: !telemetry && attributeSetsLevel);
         foreach (var parameter in method.Parameters)
         {
             var placeholder = placeholders.Find(p => string.Equals(WithoutAt(p), parameter.Name, StringComparison.OrdinalIgnoreCase));
             if (IsValue(roles.Next(parameter.Type), placeholder is not null, telemetry) && !(telemetry && IsClassified(parameter)))
-                values.Add((parameter.Name, CodeName(parameter, product), placeholder));
+                values.Add((parameter.Name, CodeName(parameter, product), parameter.Type, placeholder));
         }
 
         return values;
@@ -164,7 +164,7 @@ internal static class MethodPlaceholders
     /// <param name="occurrences">The template's placeholders, every occurrence.</param>
     /// <param name="attributeSetsLevel">Whether the attribute sets the level.</param>
     /// <returns><see langword="true"/> for the <c>Define</c> path.</returns>
-    private static bool UsesDefine(List<(string Name, string CodeName, string? Placeholder)> values, List<string> occurrences, bool attributeSetsLevel)
+    private static bool UsesDefine(List<(string Name, string CodeName, ITypeSymbol Type, string? Placeholder)> values, List<string> occurrences, bool attributeSetsLevel)
         => attributeSetsLevel
         && values.Count <= MaxDefineValues
         && occurrences.Count == values.Count
@@ -210,6 +210,6 @@ internal static class MethodPlaceholders
     /// <summary>Returns a placeholder name without a leading <c>@</c>.</summary>
     /// <param name="name">The name.</param>
     /// <returns>The name without the <c>@</c>.</returns>
-    private static string WithoutAt(string name)
+    internal static string WithoutAt(string name)
         => name.Length > 0 && name[0] is '@' ? name.Substring(1) : name;
 }
