@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 
 namespace LogAssertions.Generator;
@@ -11,8 +12,8 @@ internal sealed class TemplateDefinition
     /// <summary>The product assembly.</summary>
     private readonly IAssemblySymbol _product;
 
-    /// <summary>The keys of the values its records carry.</summary>
-    private readonly ImmutableArray<string> _keys;
+    /// <summary>The values its records carry: the key of each, and the type of its parameter.</summary>
+    private readonly ImmutableArray<(string Name, ITypeSymbol Type)> _values;
 
     /// <summary>Whether its records carry no other keys: not known for a product that the generator of
     /// Microsoft.Extensions.Telemetry compiled (see <see cref="TypeDefinitions.RecordsShareKeys"/>).</summary>
@@ -38,7 +39,7 @@ internal sealed class TemplateDefinition
     {
         _product = type.Product;
         _rivals = rivals;
-        _keys = method.PlaceholderNames;
+        _values = method.Placeholders;
         _knowsKeys = type.RecordsShareKeys;
         TakesException = method.TakesException;
         MethodName = method.MethodName;
@@ -95,11 +96,16 @@ internal sealed class TemplateDefinition
     /// <returns><see langword="false"/> when they do, or when it is not known which keys they have.</returns>
     internal bool Lacks(string key) => _knowsKeys && !Carries(key);
 
-    /// <summary>Returns whether the records of the method carry a value under a key, by its message and its
+    /// <summary>Returns the type of the value that the records of the method carry under a key, by its message and its
     /// parameters.</summary>
     /// <param name="key">The key.</param>
+    /// <returns>The type, or <see langword="null"/> when none carries one, or when it is not known.</returns>
+    internal ITypeSymbol? TypeOf(string key) => _values.FirstOrDefault(value => string.Equals(value.Name, key, StringComparison.Ordinal)).Type;
+
+    /// <summary>Returns whether the records of the method carry a value under a key.</summary>
+    /// <param name="key">The key.</param>
     /// <returns><see langword="false"/> when none does, or when it is not known.</returns>
-    internal bool Carries(string key) => _keys.Contains(key, StringComparer.Ordinal);
+    private bool Carries(string key) => TypeOf(key) is not null;
 
     /// <summary>Returns whether a project can have this definition when it opts in the product assembly of another one too: not
     /// when that assembly has a type whose generated class has the same name, as neither is generated then (LOGA003).</summary>

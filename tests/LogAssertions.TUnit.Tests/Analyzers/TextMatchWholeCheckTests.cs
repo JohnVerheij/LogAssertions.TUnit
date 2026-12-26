@@ -117,7 +117,6 @@ internal sealed class TextMatchWholeCheckTests
     [Test]
     [Arguments("{|LOGA008:Containing(\"completed\", StringComparison.Ordinal)|}", "4 log methods, among them Plant.LineLog.Completed, Plant.LineLog.CycleCompleted, Plant.LineLog.PlanCompleted")]
     [Arguments("AtLevel(LogLevel.Error).{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}", "4 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.GaveUp")]
-    [Arguments("{|LOGA008:Containing(\"completed\", StringComparison.Ordinal)|}.WithProperty(\"Operation\", (string?)null)", "4 log methods, among them Plant.LineLog.Completed, Plant.LineLog.CycleCompleted, Plant.LineLog.PlanCompleted")]
     [Arguments("AtAnyLevel(LogLevel.Error, LogLevel.Warning).{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}.NotContaining(\"giving up\", StringComparison.Ordinal)", "4 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.StepFailed")]
     [Arguments("AtLevel(LogLevel.Error).{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}.WithoutException().Because(\"it stops\")", "4 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.GaveUp")]
     [Arguments("{|LOGA008:Containing(\"failed\", StringComparison.Ordinal)|}.WithException()", "3 log methods, among them Plant.LineLog.ConnectionFailed, Plant.LineLog.Failed, Plant.LineLog.UploadFailed")]
@@ -158,8 +157,50 @@ internal sealed class TextMatchWholeCheckTests
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).WithInnerException<TimeoutException>()")]
     [Arguments("Containing(\"failed\", StringComparison.Ordinal).WithInnerExceptionMessage(\"timed out\", StringComparison.Ordinal)")]
     [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Operation\", static operation => operation is \"Scan\")")]
+    // Only the lines without the key pass: here not the one of CycleCompleted, whose number is never null.
+    [Arguments("Containing(\"completed\", StringComparison.Ordinal).WithProperty(\"Plans\", (string?)null)")]
     public Task Silent_ManyMethods_AnotherFilterCanTellThemApart(string check, CancellationToken cancellationToken)
         => AnalyzerHarness.VerifyAsync(Check(check), PlantReference.Value, cancellationToken);
+
+    /// <summary>A value that each of the methods logs says nothing about the line, unless one of them logs it as another type:
+    /// then the value can be one that this method never logs.</summary>
+    /// <param name="check">The check, marked when it is reported.</param>
+    /// <param name="stationType">The type of the value that the third method logs; the others log an <see langword="int"/>.</param>
+    /// <param name="cancellationToken">The test's token.</param>
+    [Test]
+    [Arguments("{|LOGA008:Containing(\"moved\", StringComparison.Ordinal)|}.WithProperty(\"Station\", 7)", "int")]
+    [Arguments("{|LOGA008:Containing(\"moved\", StringComparison.Ordinal)|}.WithProperty(\"Station\", static (int station) => station > 3)", "int")]
+    // A line without the key passes this one, so it does not ask for the value.
+    [Arguments("Containing(\"moved\", StringComparison.Ordinal).WithProperty(\"Station\", (string?)null)", "int")]
+    [Arguments("Containing(\"moved\", StringComparison.Ordinal).WithProperty(\"Station\", 7)", "Guid")]
+    [Arguments("Containing(\"moved\", StringComparison.Ordinal).WithProperty(\"Station\", \"A7\")", "string")]
+    [Arguments("Containing(\"moved\", StringComparison.Ordinal).WithProperty(\"Station\", static (int station) => station > 3)", "string")]
+    public Task ManyMethods_ValueOfAnotherType_CanTellThemApart(string check, string stationType, CancellationToken cancellationToken)
+    {
+        var product = AnalyzerHarness.Assembly("Plant", $$"""
+            using System;
+            using Microsoft.Extensions.Logging;
+
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Snippet")]
+
+            namespace Plant
+            {
+                internal static class LineLog
+                {
+                    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Box moved to {Station}")]
+                    internal static void BoxMoved(ILogger logger, int station) { }
+
+                    [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Pallet moved to {Station}")]
+                    internal static void PalletMoved(ILogger logger, int station) { }
+
+                    [LoggerMessage(EventId = 3, Level = LogLevel.Information, Message = "Robot moved to {Station}")]
+                    internal static void RobotMoved(ILogger logger, {{stationType}} station) { }
+                }
+            }
+            """);
+
+        return AnalyzerHarness.VerifyAsync(Check(check), [product], cancellationToken);
+    }
 
     /// <summary>Methods that get no definition, here three overloads, cannot be named, so there is nothing to choose
     /// from.</summary>

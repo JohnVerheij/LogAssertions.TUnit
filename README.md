@@ -1283,8 +1283,9 @@ The rule reads the templates, not the records of a test run, so a test can fail 
 - No record matches the definition: the line has the text from a value after all, and another method logged it. Undo the
   fix, and check the value with `WithProperty`, or keep the text check.
 - `WithProperty key "..." is carried by none of the ... record(s)`: a chain that matches a definition also checks its
-  property keys ([details](#structured-state-property-filters)). When the fix named two methods, the test may now match the
-  one without the key: match the other one. Otherwise another method logged the record, as above.
+  property keys ([details](#structured-state-property-filters)), and no record of the definition has this one. The message
+  lists the keys they do have, so a different spelling shows. When the fix named two methods and you kept one, the other can
+  be the one with the key. Otherwise another method logged the record, as above.
 
 A test of the wording itself needs the text too: add the definition in front of it,
 `.Matching(definition).Containing("...", StringComparison.Ordinal)`, and the rule leaves it alone.
@@ -1315,12 +1316,13 @@ when another filter of the check can say which line it is:
 - one that the rule does not read: a regular expression (`Matching(regex)`), `ContainingAnywhere`, a category or a logger
   name, a scope, the type or the message of an exception (`WithException<TimeoutException>()`), or a predicate on the text
   of a value (`WithProperty("Operation", value => value is "Export")`);
-- one with a text, a level or a key that is not a constant, or a value that may or may not be `null`. A check for `null`
-  itself says nothing about the line: every line without the key passes it;
+- one with a text, a level or a key that is not a constant;
+- a `WithProperty` for a value that is or can be `null`, which a line without the key passes, or for a value that the methods
+  log as different types, such as an `int` and a `string`;
 - a code name or a text without a letter or digit that some of the methods have, such as
   `Containing("GetOrderStatus", StringComparison.Ordinal)`, or a text that is compared by culture;
 - `WithProperty` for a value on the records of a product that the logging generator of `Microsoft.Extensions.Telemetry`
-  compiled, unless every method logs a value of that name.
+  compiled, unless every method logs a value of that name and type.
 
 ### Configuring the rules
 

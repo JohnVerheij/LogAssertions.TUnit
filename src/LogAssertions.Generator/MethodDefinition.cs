@@ -1,4 +1,7 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
 
 namespace LogAssertions.Generator;
 
@@ -11,7 +14,7 @@ internal sealed class MethodDefinition
     /// <param name="eventName">The event name: the attribute's, or the method name.</param>
     /// <param name="level">The level, or <see langword="null"/> when the attribute sets none (a level parameter).</param>
     /// <param name="template">The message template, or <see langword="null"/> when the method has no message.</param>
-    /// <param name="placeholderNames">The names of the placeholder values its records carry.</param>
+    /// <param name="placeholders">The placeholder values its records carry.</param>
     /// <param name="takesException">Whether the method has an exception parameter.</param>
     internal MethodDefinition(
         string methodName,
@@ -19,7 +22,7 @@ internal sealed class MethodDefinition
         string eventName,
         int? level,
         string? template,
-        ImmutableArray<string> placeholderNames,
+        ImmutableArray<(string Name, ITypeSymbol Type)> placeholders,
         bool takesException)
     {
         MethodName = methodName;
@@ -27,7 +30,7 @@ internal sealed class MethodDefinition
         EventName = eventName;
         Level = level;
         Template = template;
-        PlaceholderNames = placeholderNames;
+        Placeholders = placeholders;
         TakesException = takesException;
     }
 
@@ -46,8 +49,11 @@ internal sealed class MethodDefinition
     /// <summary>The message template, or <see langword="null"/> when the method has no message.</summary>
     internal string? Template { get; }
 
+    /// <summary>The placeholder values its records carry: the name of each, and the type of its parameter.</summary>
+    internal ImmutableArray<(string Name, ITypeSymbol Type)> Placeholders { get; }
+
     /// <summary>The names of the placeholder values its records carry.</summary>
-    internal ImmutableArray<string> PlaceholderNames { get; }
+    internal IEnumerable<string> PlaceholderNames => Placeholders.Select(static placeholder => placeholder.Name);
 
     /// <summary>Whether the method has an exception parameter, or one whose type is not known: without one, none of its records
     /// has an exception.</summary>
