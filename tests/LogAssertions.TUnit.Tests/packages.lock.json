@@ -66,9 +66,9 @@
       },
       "Roslynator.Analyzers": {
         "type": "Direct",
-        "requested": "[5.1.0, )",
-        "resolved": "5.1.0",
-        "contentHash": "hNU0wdJkQpr3VUAYwOboaIReWSLKmKH6kybXggES3dLZ9J9vtfVsZvCRyl7QMaKgsOMgjPwVc9BiUCth+tmefQ=="
+        "requested": "[5.1.1, )",
+        "resolved": "5.1.1",
+        "contentHash": "lFppVWAiTJexpalVIBajH9A1zltVqcmke3cugu59PEGO0DMr4VrfOzW0ZlUs8a8hsFojbgUQF/aqltTzMjnewA=="
       },
       "SonarAnalyzer.CSharp": {
         "type": "Direct",
@@ -381,7 +381,7 @@
       "logassertions.codefixes": {
         "type": "Project",
         "dependencies": {
-          "LogAssertions.Generator": "[0.20.0-preview.1, )"
+          "LogAssertions.Generator": "[0.20.0, )"
         }
       },
       "logassertions.generator": {
@@ -390,7 +390,7 @@
       "logassertions.tunit": {
         "type": "Project",
         "dependencies": {
-          "LogAssertions": "[0.20.0-preview.1, )",
+          "LogAssertions": "[0.20.0, )",
           "TUnit.Assertions": "[1.95.10, )",
           "TUnit.Core": "[1.95.10, )"
         }
@@ -476,9 +476,9 @@
       },
       "Roslynator.Analyzers": {
         "type": "Direct",
-        "requested": "[5.1.0, )",
-        "resolved": "5.1.0",
-        "contentHash": "hNU0wdJkQpr3VUAYwOboaIReWSLKmKH6kybXggES3dLZ9J9vtfVsZvCRyl7QMaKgsOMgjPwVc9BiUCth+tmefQ=="
+        "requested": "[5.1.1, )",
+        "resolved": "5.1.1",
+        "contentHash": "lFppVWAiTJexpalVIBajH9A1zltVqcmke3cugu59PEGO0DMr4VrfOzW0ZlUs8a8hsFojbgUQF/aqltTzMjnewA=="
       },
       "SonarAnalyzer.CSharp": {
         "type": "Direct",
@@ -722,7 +722,7 @@
       "logassertions.codefixes": {
         "type": "Project",
         "dependencies": {
-          "LogAssertions.Generator": "[0.20.0-preview.1, )"
+          "LogAssertions.Generator": "[0.20.0, )"
         }
       },
       "logassertions.generator": {
@@ -731,7 +731,7 @@
       "logassertions.tunit": {
         "type": "Project",
         "dependencies": {
-          "LogAssertions": "[0.20.0-preview.1, )",
+          "LogAssertions": "[0.20.0, )",
           "TUnit.Assertions": "[1.95.10, )",
           "TUnit.Core": "[1.95.10, )"
         }
