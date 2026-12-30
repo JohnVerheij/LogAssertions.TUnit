@@ -39,7 +39,7 @@ internal sealed class RenderingEdgeCaseTests
         var sb = new System.Text.StringBuilder();
         LogAssertionRendering.AppendCapturedRecords(sb, collector.GetSnapshot());
 
-        await Assert.That(Regex.Count(sb.ToString(), Regex.Escape("[info] All: record"))).IsEqualTo(51);
+        await Assert.That(sb.ToString().Split("[info] All: record").Length - 1).IsEqualTo(51);
         await Assert.That(sb.ToString()).DoesNotContain("not shown", StringComparison.Ordinal);
     }
 
