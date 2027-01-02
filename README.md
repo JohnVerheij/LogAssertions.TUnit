@@ -195,7 +195,7 @@ If you already use `FakeLogCollector` directly, the typical "before" pattern is 
 // Before: manual:
 var records = collector.GetSnapshot();
 var warnings = records.Where(r => r.Level == LogLevel.Warning).ToList();
-await Assert.That(warnings).HasCount().EqualTo(1);
+await Assert.That(warnings).Count().IsEqualTo(1);
 await Assert.That(warnings[0].Message).Contains("timeout", StringComparison.Ordinal);
 ```
 
